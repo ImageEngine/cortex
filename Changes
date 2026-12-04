@@ -28,7 +28,12 @@ Build
 - GCC : Updated to 14.2.1 for Linux `platform26` builds.
 - Windows : Updated Windows SDK to version 10.0.22621.0.
 
-10.7.x.x (relative to 10.7.4.1)
+10.7.x.x (relative to 10.7.4.2)
+========
+
+
+
+10.7.4.2 (relative to 10.7.4.1)
 ========
 
 Fixes
