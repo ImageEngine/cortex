@@ -122,26 +122,29 @@ class TestMessageHandler( unittest.TestCase ) :
 
 	class Derived( IECore.MessageHandler ):
 
-		def __init__( self ):
+		def __init__( self ) :
+
 			IECore.MessageHandler.__init__( self )
-			self.lastMessage = IECore.StringData("")
-			self.lastContext = IECore.StringData("")
-			self.lastLevel = IECore.IntData(0)
 
-		def handle( self, level, context, msg ):
-			self.lastLevel.value = level
-			self.lastContext.value = context
-			self.lastMessage.value = msg
+			self.lastMessage = None
+			self.lastContext = None
+			self.lastLevel = None
 
-	def testSubclassing( self ):
+		def handle( self, level, context, msg ) :
+
+			self.lastLevel = level
+			self.lastContext = context
+			self.lastMessage = msg
+
+	def testSubclassing( self ) :
 
 		myHandler = self.Derived()
 		with myHandler :
 			IECore.MessageHandler.output( IECore.Msg.Level.Info, "context", "message" )
 
-		self.assertEqual( myHandler.lastLevel.value, IECore.Msg.Level.Info )
-		self.assertEqual( myHandler.lastContext.value, "context" )
-		self.assertEqual( myHandler.lastMessage.value, "message" )
+		self.assertEqual( myHandler.lastLevel, IECore.Msg.Level.Info )
+		self.assertEqual( myHandler.lastContext, "context" )
+		self.assertEqual( myHandler.lastMessage, "message" )
 
 	def testContextManager( self ) :
 
@@ -154,9 +157,9 @@ class TestMessageHandler( unittest.TestCase ) :
 
 		self.assertTrue( currentHandler.isSame( IECore.MessageHandler.currentHandler() ) )
 
-		self.assertEqual( myHandler.lastLevel.value, IECore.Msg.Level.Info )
-		self.assertEqual( myHandler.lastContext.value, "context" )
-		self.assertEqual( myHandler.lastMessage.value, "message" )
+		self.assertEqual( myHandler.lastLevel, IECore.Msg.Level.Info )
+		self.assertEqual( myHandler.lastContext, "context" )
+		self.assertEqual( myHandler.lastMessage, "message" )
 
 	def testIsRefCounted( self ) :
 
