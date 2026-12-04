@@ -46,6 +46,10 @@
 namespace IECorePython
 {
 
+// Forward declaration to allow friendship.
+template<typename T, typename Base, typename TWrapper>
+class RefCountedClass;
+
 /// This base class is used to store a static map of pointers
 /// to all the Wrapper instances in existence. This is then
 /// used to resolve not only the circular reference problem with
@@ -119,7 +123,19 @@ class IECOREPYTHON_API WrapperGarbageCollector
 		/// which provides an overload which automatically supplies wrappedType.
 		boost::python::object methodOverride( const char *name, PyTypeObject *wrappedType ) const;
 
+		/// Equivalent to `RefCounted::constructionFinished()`, but called after the Python
+		/// `__init__()` has completed. May be overridden in RefCountedWrapper subclasses to
+		/// customise the binding.
+		virtual void pythonConstructionFinished() {}
+
 	private :
+
+		// To allow access to `metaclass()`.
+		template<typename T, typename Base, typename TWrapper>
+		friend class RefCountedClass;
+
+		static PyTypeObject *metaclass();
+		static PyObject *metaclassCall( PyObject *self, PyObject *args, PyObject *kw );
 
 		static size_t g_allocCount;
 		static size_t g_allocThreshold;

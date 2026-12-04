@@ -65,6 +65,11 @@ class RefCountedWrapper : public T, public WrapperGarbageCollector
 		/// to be overriden in python, there is no need to call isSubclassed().
 		boost::python::object methodOverride( const char *name ) const;
 
+		/// Note : Called _before_ the python `__init__()` call is complete.
+		/// Override `pythonConstructionFinished()` instead, which is called
+		/// after `__init__()` returns.
+		void constructionFinished() final;
+
 	private :
 
 		// Returns the Python type this class is bound as.

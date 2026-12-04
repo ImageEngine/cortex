@@ -182,3 +182,61 @@ boost::python::object WrapperGarbageCollector::methodOverride( const char *name,
 
 	return boost::python::object();
 }
+
+PyTypeObject *WrapperGarbageCollector::metaclass()
+{
+	static PyTypeObject g_metaclass;
+	if( !g_metaclass.tp_name )
+	{
+		// Initialise. We derive from the standard Boost Python metaclass
+		// because it has functionality critical to making the Boost bindings
+		// work. The only thing we're doing is adding `metaclassCall`
+		// as the implementation of the `__call__` method.
+		Py_SET_TYPE( &g_metaclass, &PyType_Type );
+		g_metaclass.tp_name = "IECore.RefCountedMetaclass";
+		g_metaclass.tp_basicsize = PyType_Type.tp_basicsize;
+		g_metaclass.tp_base = boost::python::objects::class_metatype().get();
+		g_metaclass.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
+		g_metaclass.tp_call = metaclassCall;
+		PyType_Ready( &g_metaclass );
+	}
+
+	return &g_metaclass;
+}
+
+PyObject *WrapperGarbageCollector::metaclassCall( PyObject *self, PyObject *args, PyObject *kw )
+{
+	// Delegate the actual work to the default `type.__call__` method.
+	// This will call `__new__` and `__init__` and return a new RefCounted
+	// instance.
+	PyObject *result = PyType_Type.tp_call( self, args, kw );
+	if( result )
+	{
+		try
+		{
+			auto refCounted = boost::python::extract<IECore::RefCounted *>( result )();
+			if( auto wrapper = dynamic_cast<IECorePython::WrapperGarbageCollector *>( refCounted ) )
+			{
+				if( wrapper->isSubclassed() )
+				{
+					// Now that the Python instance has fully constructed
+					// we can call `constructionFinished()`. See further details
+					// in `RefCountedWrapper::constructionFinished()`.
+					boost::python::handle<> constructionFinishedHandle(
+						PyObject_GetAttrString( result, "_constructionFinished" )
+					);
+					boost::python::object constructionFinishedMethod( constructionFinishedHandle );
+					constructionFinishedMethod();
+				}
+				wrapper->pythonConstructionFinished();
+			}
+		}
+		catch( ... )
+		{
+			Py_DECREF( result );
+			boost::python::handle_exception();
+			return nullptr;
+		}
+	}
+	return result;
+}

@@ -193,6 +193,21 @@ boost::python::object RefCountedWrapper<T>::methodOverride( const char *name ) c
 }
 
 template<typename T>
+void RefCountedWrapper<T>::constructionFinished()
+{
+	if( isSubclassed() )
+	{
+		// We're being called after the C++ constructor has finished, but before
+		// the Python `__init__` has finished. Do nothing, because
+		// `WrapperGarbageCollector::metaclassCall()` will call
+		// `_constructionFinished()` for us once the `__init__` is done.
+		return;
+	}
+
+	T::constructionFinished();
+}
+
+template<typename T>
 PyTypeObject *RefCountedWrapper<T>::pyType()
 {
 	boost::python::converter::registration const &r
@@ -204,10 +219,30 @@ PyTypeObject *RefCountedWrapper<T>::pyType()
 // RefCountedClass
 //////////////////////////////////////////////////////////////////////////
 
+struct RefCountedAccessor
+{
+
+	template<typename T>
+	static void constructionFinished( T &o )
+	{
+		o.T::constructionFinished();
+	}
+
+};
+
 template<typename T, typename Base, typename TWrapper>
 RefCountedClass<T, Base, TWrapper>::RefCountedClass( const char *className, const char *docString )
 	:	BaseClass( className, docString, boost::python::no_init )
 {
+
+	this->def( "_constructionFinished", &RefCountedAccessor::constructionFinished<T> );
+
+	if constexpr( !std::is_same_v<T, TWrapper> )
+	{
+		// Install custom metaclass, to support calling `_constructionFinished()` on
+		// Python subclasses.
+		Py_SET_TYPE( this->ptr(), WrapperGarbageCollector::metaclass() );
+	}
 
 	// register smart pointer conversion to python
 	Detail::IntrusivePtrToPython<T>();
