@@ -1,7 +1,10 @@
 10.8.x.x (relative to 10.8.0.0a2)
 ========
 
+Fixes
+-----
 
+- AlembicScene : Added automatic reading of a `__cameras` set, containing the locations of all cameras.
 
 10.8.0.0a2 (relative to 10.8.0.0a1)
 ==========
