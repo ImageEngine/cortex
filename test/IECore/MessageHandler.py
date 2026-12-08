@@ -122,26 +122,68 @@ class TestMessageHandler( unittest.TestCase ) :
 
 	class Derived( IECore.MessageHandler ):
 
-		def __init__( self ):
+		def __init__( self ) :
+
 			IECore.MessageHandler.__init__( self )
-			self.lastMessage = IECore.StringData("")
-			self.lastContext = IECore.StringData("")
-			self.lastLevel = IECore.IntData(0)
 
-		def handle( self, level, context, msg ):
-			self.lastLevel.value = level
-			self.lastContext.value = context
-			self.lastMessage.value = msg
+			self.lastMessage = None
+			self.lastContext = None
+			self.lastLevel = None
 
-	def testSubclassing( self ):
+			self.numConstructionFinishedCalls = 0
+
+		def handle( self, level, context, msg ) :
+
+			self.lastLevel = level
+			self.lastContext = context
+			self.lastMessage = msg
+
+		def _constructionFinished( self ) :
+
+			if getattr( TestMessageHandler, "raiseInConstructionFinished", False ) :
+				raise RuntimeError( "Oops" )
+
+			IECore.MessageHandler._constructionFinished( self )
+
+			# Handle a message. This will fail if we haven't been
+			# fully constructed yet.
+			self.handle( IECore.Msg.Level.Info, "Derived", "Hello from the constructionFinished" )
+			self.numConstructionFinishedCalls += 1
+
+	def testSubclassing( self ) :
 
 		myHandler = self.Derived()
+
+		self.assertEqual( myHandler.numConstructionFinishedCalls, 1 )
+		self.assertEqual( myHandler.lastLevel, IECore.Msg.Level.Info )
+		self.assertEqual( myHandler.lastContext, "Derived" )
+		self.assertEqual( myHandler.lastMessage, "Hello from the constructionFinished" )
+
 		with myHandler :
 			IECore.MessageHandler.output( IECore.Msg.Level.Info, "context", "message" )
 
-		self.assertEqual( myHandler.lastLevel.value, IECore.Msg.Level.Info )
-		self.assertEqual( myHandler.lastContext.value, "context" )
-		self.assertEqual( myHandler.lastMessage.value, "message" )
+		self.assertEqual( myHandler.lastLevel, IECore.Msg.Level.Info )
+		self.assertEqual( myHandler.lastContext, "context" )
+		self.assertEqual( myHandler.lastMessage, "message" )
+
+	def testRaiseInConstructionFinished( self ) :
+
+		TestMessageHandler.raiseInConstructionFinished = True
+		self.addCleanup( delattr, TestMessageHandler, "raiseInConstructionFinished" )
+
+		with self.assertRaisesRegex( RuntimeError, "Oops" ) :
+			self.Derived()
+
+	def testSubclassForgettingToCallBaseInit( self ) :
+
+		class BadSubclass( IECore.MessageHandler ):
+
+			def __init__( self ) :
+
+				pass
+
+		with self.assertRaisesRegex( TypeError,  "No registered converter was able to extract.*IECore::RefCounted from this Python object of type BadSubclass" ) :
+			BadSubclass()
 
 	def testContextManager( self ) :
 
@@ -154,9 +196,9 @@ class TestMessageHandler( unittest.TestCase ) :
 
 		self.assertTrue( currentHandler.isSame( IECore.MessageHandler.currentHandler() ) )
 
-		self.assertEqual( myHandler.lastLevel.value, IECore.Msg.Level.Info )
-		self.assertEqual( myHandler.lastContext.value, "context" )
-		self.assertEqual( myHandler.lastMessage.value, "message" )
+		self.assertEqual( myHandler.lastLevel, IECore.Msg.Level.Info )
+		self.assertEqual( myHandler.lastContext, "context" )
+		self.assertEqual( myHandler.lastMessage, "message" )
 
 	def testIsRefCounted( self ) :
 

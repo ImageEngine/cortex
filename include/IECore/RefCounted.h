@@ -46,6 +46,14 @@ IECORE_POP_DEFAULT_VISIBILITY
 #include <atomic>
 #include <cassert>
 
+namespace IECorePython
+{
+
+// Forward declaration to enable friendship declaration below.
+struct RefCountedAccessor;
+
+} // namespace IECorePython
+
 namespace IECore
 {
 
@@ -135,7 +143,14 @@ class IECORE_API RefCounted : private boost::noncopyable
 		RefCounted() : m_numRefs( 0 ) {}
 
 		/// Add a reference to the current object
-		inline void addRef() const { m_numRefs++; };
+		inline void addRef() const
+		{
+			RefCount oldCount = m_numRefs++;
+			if( oldCount == 0 )
+			{
+				const_cast<RefCounted *>( this )->constructionFinished();
+			}
+		};
 
 		/// Remove a reference from the current object
 		inline void removeRef() const
@@ -154,9 +169,30 @@ class IECORE_API RefCounted : private boost::noncopyable
 
 		virtual ~RefCounted() {}
 
+		/// Called after the first call to `addRef()`, which will be after
+		/// the class is fully constructed (unless the constructor itself adds a
+		/// reference).
+		///
+		/// When overriding :
+		///
+		/// - Implementations must call the base class implementation.
+		/// - `IECorePython::RefCountedAccessor` must be declared as a friend
+		///   to allow the override to be called from the Python bindings.
+		///
+		/// \todo If RefCounted classes had protected constructors, we could
+		/// force construction though a `makeIntrusive()` function in the spirit
+		/// of `make_unique` and `make_shared`. We could then move the
+		/// `constructionFinished()` call to `makeIntrusive()`, giving a cast-iron
+		/// guarantee that construction had finished, even if a reference was
+		/// added during construction.
+		virtual void constructionFinished() {}
+
 	private :
 
 		mutable std::atomic<RefCount> m_numRefs;
+
+		/// Friendship to allow Python bindings to call `constructionFinished()`.
+		friend struct IECorePython::RefCountedAccessor;
 
 };
 

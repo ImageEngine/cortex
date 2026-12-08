@@ -1,7 +1,10 @@
 10.8.x.x (relative to 10.8.0.0a1)
 ========
 
+Improvements
+------------
 
+- RefCounted : Added `constructionFinished()` virtual method that is called once when the instance is fully constructed. This can be useful for registering instances with external systems or performing some other post-initialisation step.
 
 10.8.0.0a1 (relative to 10.7.4.2)
 ==========

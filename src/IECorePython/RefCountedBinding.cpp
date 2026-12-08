@@ -45,7 +45,7 @@
 using namespace boost::python;
 using namespace IECore;
 
-namespace IECorePython
+namespace
 {
 
 static bool equal( const RefCounted *s, object other )
@@ -73,7 +73,9 @@ static uint64_t hash( const RefCounted *s )
 	return reinterpret_cast<uint64_t>( s ) / sizeof( RefCounted );
 }
 
-void bindRefCounted()
+} // namespace
+
+void IECorePython::bindRefCounted()
 {
 	class_<RefCounted, boost::noncopyable, Detail::GILReleasePtr<RefCounted> >( "RefCounted", "A simple class to count references." )
 		.def( "__eq__", equal )
@@ -90,7 +92,5 @@ void bindRefCounted()
 	Detail::IntrusivePtrFromPython<RefCounted>();
 
 	implicitly_convertible<RefCountedPtr, ConstRefCountedPtr>();
-}
-
 }
 
