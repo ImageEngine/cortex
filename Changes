@@ -1,7 +1,10 @@
 10.7.x.x (relative to 10.7.4.2)
 ========
 
+Fixes
+-----
 
+- SpherePrimitive/DiskPrimitive : Omitted radius from topologyHash().
 
 10.7.4.2 (relative to 10.7.4.1)
 ========

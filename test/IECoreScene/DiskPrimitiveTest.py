@@ -59,6 +59,37 @@ class DiskPrimitiveTest( unittest.TestCase ) :
 		self.assertEqual( p.getZ(), 0 )
 		self.assertEqual( p.getThetaMax(), 360 )
 
+	def testTopologyHash( self ) :
+
+		a = IECoreScene.DiskPrimitive( 2, 0, 360 )
+		b = IECoreScene.DiskPrimitive( 3, 0, 360 )
+		c = IECoreScene.DiskPrimitive( 3, 0, 180 )
+
+		# A change in radius should be possible to motion blur, so it must not be part of the
+		# topology.
+		self.assertEqual( a.topologyHash(), b.topologyHash() )
+
+		# A change in thetaMax is more ambiguous - if it's equal to 360, the disk will quite
+		# possibly be rendered differently. We're not actually worried about motion blur of
+		# partial disks, so currently thetaMax is included in the topologyHash.
+		self.assertNotEqual( b.topologyHash(), c.topologyHash() )
+
+	def testCopyAndEquality( self ) :
+
+		p = IECoreScene.DiskPrimitive( 2, 1, 180 )
+		pp = p.copy()
+		self.assertEqual( p, pp )
+
+	def testSaveAndLoad( self ) :
+
+		p = IECoreScene.DiskPrimitive( 2, 1, 180 )
+
+		io = IECore.IndexedIO.create( os.path.join( "test", "IECore", "disk.fio" ), IECore.IndexedIO.OpenMode.Write )
+		p.save( io, "test" )
+		pp = IECore.Object.load( io, "test" )
+
+		self.assertNotEqual( b.topologyHash(), c.topologyHash() )
+
 	def testCopyAndEquality( self ) :
 
 		p = IECoreScene.DiskPrimitive( 2, 1, 180 )

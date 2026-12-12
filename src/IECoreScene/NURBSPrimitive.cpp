@@ -364,6 +364,10 @@ void NURBSPrimitive::hash( MurmurHash &h ) const
 void NURBSPrimitive::topologyHash( MurmurHash &h ) const
 {
 	h.append( m_uOrder );
+	// \todo : Now that Gaffer requires matching topology in order to do motion blur, including
+	// the knots as part of the topology hash would prevent us from doing a motion blurred change
+	// to the knots in a hypothetical renderer that supports that. No one's really using NURBS
+	// these days, so we're not worrying about that.
 	m_uKnot->hash( h );
 	h.append( m_uMin );
 	h.append( m_uMax );

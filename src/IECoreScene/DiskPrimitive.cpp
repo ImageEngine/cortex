@@ -195,7 +195,6 @@ void DiskPrimitive::hash( MurmurHash &h ) const
 
 void DiskPrimitive::topologyHash( MurmurHash &h ) const
 {
-	h.append( m_radius );
 	h.append( m_z );
 	h.append( m_thetaMax );
 }

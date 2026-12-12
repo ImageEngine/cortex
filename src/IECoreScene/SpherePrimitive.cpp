@@ -232,7 +232,6 @@ void SpherePrimitive::hash( MurmurHash &h ) const
 
 void SpherePrimitive::topologyHash( MurmurHash &h ) const
 {
-	h.append( m_radius );
 	h.append( m_zMin );
 	h.append( m_zMax );
 	h.append( m_thetaMax );
