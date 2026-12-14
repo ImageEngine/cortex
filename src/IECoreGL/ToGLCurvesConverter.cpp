@@ -43,6 +43,8 @@
 #include "IECore/MessageHandler.h"
 #include "IECore/SimpleTypedData.h"
 
+#include "fmt/ranges.h"
+
 using namespace std;
 using namespace IECoreGL;
 
@@ -127,11 +129,16 @@ IECore::RunTimeTypedPtr ToGLCurvesConverter::doConversion( IECore::ConstObjectPt
 
 	CurvesPrimitive::Ptr result = new CurvesPrimitive( curves->basis(), curves->wrap(), curves->verticesPerCurve(), width );
 
+	std::vector<std::string> invalidNames;
 	for ( IECoreScene::PrimitiveVariableMap::const_iterator pIt = curves->variables.begin(); pIt != curves->variables.end(); ++pIt )
 	{
-		if( !pIt->second.data )
+		if( !curves->isPrimitiveVariableValid( pIt->second ) )
 		{
-			IECore::msg( IECore::Msg::Warning, "ToGLCurvesConverter", "No data given for primvar \"{}\"", pIt->first );
+			if( pIt->first == "P" )
+			{
+				throw IECore::Exception( "Primitive variable \"P\" is invalid." );
+			}
+			invalidNames.push_back( pIt->first );
 			continue;
 		}
 
@@ -151,6 +158,11 @@ IECore::RunTimeTypedPtr ToGLCurvesConverter::doConversion( IECore::ConstObjectPt
 				result->addPrimitiveVariable( pIt->first, IECoreScene::PrimitiveVariable( IECoreScene::PrimitiveVariable::Vertex, newData ) );
 			}
 		}
+	}
+
+	if( invalidNames.size() )
+	{
+		IECore::msg( IECore::Msg::Warning, "ToGLCurvesConverter", "Ignoring invalid primitive variables : {}", fmt::join( invalidNames, ", " ) );
 	}
 
 	return result;

@@ -1,7 +1,10 @@
 10.7.x.x (relative to 10.7.4.2)
 ========
 
+Fixes
+-----
 
+- ToGLMeshConverter, ToGLPointsConverter, ToGLCurvesConverter : Invalid primitive variables are now ignored with a warning. Previously, invalid primitive variables prevented meshes from being converted at all.
 
 10.7.4.2 (relative to 10.7.4.1)
 ========

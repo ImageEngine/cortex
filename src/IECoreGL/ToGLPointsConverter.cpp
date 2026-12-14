@@ -42,6 +42,8 @@
 #include "IECore/MessageHandler.h"
 #include "IECore/SimpleTypedData.h"
 
+#include "fmt/ranges.h"
+
 using namespace IECoreGL;
 
 IE_CORE_DEFINERUNTIMETYPED( ToGLPointsConverter );
@@ -101,6 +103,7 @@ IECore::RunTimeTypedPtr ToGLPointsConverter::doConversion( IECore::ConstObjectPt
 
 	PointsPrimitive::Ptr result = new PointsPrimitive( type );
 
+	std::vector<std::string> invalidNames;
 	for ( IECoreScene::PrimitiveVariableMap::const_iterator pIt = pointsPrim->variables.begin(); pIt != pointsPrim->variables.end(); ++pIt )
 	{
 		if( pIt->first == "type" )
@@ -108,14 +111,23 @@ IECore::RunTimeTypedPtr ToGLPointsConverter::doConversion( IECore::ConstObjectPt
 			continue;
 		}
 
-		if ( pIt->second.data )
+		if( !pointsPrim->isPrimitiveVariableValid( pIt->second ) )
 		{
-			result->addPrimitiveVariable( pIt->first, pIt->second );
+			if( pIt->first == "P" )
+			{
+				throw IECore::Exception( "Primitive variable \"P\" is invalid." );
+			}
+			invalidNames.push_back( pIt->first );
 		}
 		else
 		{
-			IECore::msg( IECore::Msg::Warning, "ToGLPointsConverter", "No data given for primvar \"{}\"", pIt->first );
+			result->addPrimitiveVariable( pIt->first, pIt->second );
 		}
+	}
+
+	if( invalidNames.size() )
+	{
+		IECore::msg( IECore::Msg::Warning, "ToGLPointsConverter", "Ignoring invalid primitive variables : {}", fmt::join( invalidNames, ", " ) );
 	}
 
 	return result;
