@@ -92,6 +92,7 @@ from SharedSceneInterfacesTest import SharedSceneInterfacesTest
 from SceneInterfaceTest import SceneInterfaceTest
 from TypedPrimitiveOp import TestTypedPrimitiveOp
 from PointInstancerTest import PointInstancerTest
+from SpherePrimitiveTest import SpherePrimitiveTest
 
 if IECore.withFreeType() :
 	from FontTest import *
