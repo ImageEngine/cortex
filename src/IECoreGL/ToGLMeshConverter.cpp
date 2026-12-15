@@ -45,6 +45,8 @@
 #include "IECore/MessageHandler.h"
 #include "IECore/SimpleTypedData.h"
 
+#include "fmt/ranges.h"
+
 #include <cassert>
 
 using namespace IECoreGL;
@@ -66,6 +68,25 @@ ToGLMeshConverter::~ToGLMeshConverter()
 IECore::RunTimeTypedPtr ToGLMeshConverter::doConversion( IECore::ConstObjectPtr src, IECore::ConstCompoundObjectPtr operands ) const
 {
 	IECoreScene::MeshPrimitivePtr mesh = boost::static_pointer_cast<IECoreScene::MeshPrimitive>( src->copy() ); // safe because the parameter validated it for us
+
+	// Remove invalid primitive variables, which would otherwise prevent the
+	// whole mesh from being converted.
+	std::vector<std::string> invalidNames;
+	for( auto it = mesh->variables.begin(); it != mesh->variables.end(); )
+	{
+		if( mesh->isPrimitiveVariableValid( it->second ) )
+		{
+			++it;
+			continue;
+		}
+		invalidNames.push_back( it->first );
+		it = mesh->variables.erase( it );
+	}
+
+	if( invalidNames.size() )
+	{
+		IECore::msg( IECore::Msg::Warning, "ToGLMeshConverter", "Ignoring invalid primitive variables : {}", fmt::join( invalidNames, ", " ) );
+	}
 
 	if( !mesh->variableData<IECore::V3fVectorData>( "P", IECoreScene::PrimitiveVariable::Vertex ) )
 	{
@@ -97,14 +118,7 @@ IECore::RunTimeTypedPtr ToGLMeshConverter::doConversion( IECore::ConstObjectPtr 
 
 	for ( IECoreScene::PrimitiveVariableMap::iterator pIt = mesh->variables.begin(); pIt != mesh->variables.end(); ++pIt )
 	{
-		if( pIt->second.data )
-		{
-			glMesh->addPrimitiveVariable( pIt->first, pIt->second );
-		}
-		else
-		{
-			IECore::msg( IECore::Msg::Warning, "ToGLMeshConverter", "No data given for primvar \"{}\"", pIt->first );
-		}
+		glMesh->addPrimitiveVariable( pIt->first, pIt->second );
 	}
 
 	return glMesh;

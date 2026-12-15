@@ -153,5 +153,63 @@ class ToGLConverterTest( unittest.TestCase ) :
 		c = IECoreGL.ToGLConverter.create( compoundData )
 		self.assertTrue( isinstance( c, IECoreGL.ToGLTextureConverter ) )
 
+	def testInvalidPrimitiveVariables( self ) :
+
+		mesh = IECoreScene.MeshPrimitive.createPlane( imath.Box2f( imath.V2f( -1 ), imath.V2f( 1 ) ), imath.V2i( 4 ) )
+
+		points = IECoreScene.PointsPrimitive( IECore.V3fVectorData( [ imath.V3f( i ) for i in range( 10 ) ] ) )
+
+		curves = IECoreScene.CurvesPrimitive(
+			IECore.IntVectorData( [ 4, 4 ] ), IECore.CubicBasisf.linear(), False,
+			IECore.V3fVectorData( [ imath.V3f( i ) for i in range( 8 ) ] )
+		)
+
+		for primitive, context in [
+			( mesh, "ToGLMeshConverter" ),
+			( points, "ToGLPointsConverter" ),
+			( curves, "ToGLCurvesConverter" ),
+		] :
+
+			with self.subTest( context = context ) :
+
+				primitive = primitive.copy()
+				primitive["bad1"] = IECoreScene.PrimitiveVariable( IECoreScene.PrimitiveVariable.Interpolation.Vertex, IECore.FloatVectorData( [ 0 ] * 3 ) )
+				primitive["bad2"] = IECoreScene.PrimitiveVariable( IECoreScene.PrimitiveVariable.Interpolation.Uniform, IECore.FloatVectorData( [ 0 ] * 100 ) )
+				self.assertFalse( primitive.arePrimitiveVariablesValid() )
+
+				# Invalid primitive variables are ignored with a warning, rather
+				# than preventing conversion.
+
+				with IECore.CapturingMessageHandler() as handler :
+					glPrimitive = IECoreGL.ToGLConverter.create( primitive ).convert()
+
+				self.assertIsInstance( glPrimitive, IECoreGL.Primitive )
+				self.assertEqual( len( handler.messages ), 1 )
+				self.assertEqual( handler.messages[0].level, IECore.Msg.Level.Warning )
+				self.assertEqual( handler.messages[0].context, context )
+				self.assertEqual( handler.messages[0].message, "Ignoring invalid primitive variables : bad1, bad2" )
+
+				# The input primitive is not modified.
+
+				self.assertIn( "bad1", primitive )
+				self.assertIn( "bad2", primitive )
+
+	def testInvalidP( self ) :
+
+		points = IECoreScene.PointsPrimitive( 10 )
+		points["P"] = IECoreScene.PrimitiveVariable(
+			IECoreScene.PrimitiveVariable.Interpolation.Vertex, IECore.V3fVectorData( [ imath.V3f( i ) for i in range( 5 ) ] )
+		)
+
+		curves = IECoreScene.CurvesPrimitive(
+			IECore.IntVectorData( [ 4, 4 ] ), IECore.CubicBasisf.linear(), False,
+			IECore.V3fVectorData( [ imath.V3f( i ) for i in range( 7 ) ] )
+		)
+
+		for primitive in ( points, curves ) :
+			self.assertFalse( primitive.isPrimitiveVariableValid( primitive["P"] ) )
+			with self.assertRaisesRegex( Exception, "Primitive variable \"P\" is invalid" ) :
+				IECoreGL.ToGLConverter.create( primitive ).convert()
+
 if __name__ == "__main__":
     unittest.main()
