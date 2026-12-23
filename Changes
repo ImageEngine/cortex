@@ -5,6 +5,7 @@ Improvements
 ------------
 
 - VDBScene : Added support for loading a VDB file containing multiple grids with the same name. Such files now result in multiple scene locations.
+- IECoreUSD : Added support for reading and writing a `USDVolVolume` containing `OpenVDBAsset` fields from different VDB files and with the optional `FieldIndex` authored.
 
 API
 ---

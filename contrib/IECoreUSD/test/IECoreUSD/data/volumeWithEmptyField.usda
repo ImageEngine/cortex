@@ -1,11 +1,42 @@
 #usda 1.0
 
-def Volume "volume"
+def Volume "volumeMissingFile"
 {
-    custom rel field:density = </volume/density>
+    custom rel field:density = </volumeMissingFile/density>
 
     def OpenVDBAsset "density"
     {
+        token fieldName = "density"
     }
 }
 
+def Volume "volumeMissingField"
+{
+    def OpenVDBAsset "density"
+    {
+        token fieldName = "density"
+		asset filePath = @test/IECoreVDB/data/smoke.vdb@
+    }
+}
+
+def Volume "volumeMissingGrid"
+{
+    custom rel field:density = </volumeMissingGrid/density>
+
+    def OpenVDBAsset "density"
+    {
+		asset filePath = @test/IECoreVDB/data/smoke.vdb@
+    }
+}
+
+def Volume "volumeMissingIndex"
+{
+    # index is optional, this should load
+    custom rel field:density = </volumeMissingIndex/density>
+
+    def OpenVDBAsset "density"
+    {
+        token fieldName = "density"
+		asset filePath = @test/IECoreVDB/data/smoke.vdb@
+    }
+}

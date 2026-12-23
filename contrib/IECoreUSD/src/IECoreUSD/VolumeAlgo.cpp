@@ -53,29 +53,14 @@ using namespace IECoreUSD;
 // Overview
 // ========
 //
-// The closest analogue to `UsdVolVolume` in Cortex is `IECoreVDB::VDBObject`,
-// but the two classes have significant differences.
-//
-// - UsdVol provides schemas for referencing volume files on disk, but currently
-//   provides no access to the volume data itself. On the other hand, VDBObject
-//   provides direct access to data via `openvdb::GridBase::Ptr`, making it
-//   suitable for use in live volume generation and processing. We take
-//   advantage of this in Gaffer by providing various nodes for manipulating
-//   volumes.
-// - UsdVolVolume allows the referencing of multiple fields (grids in VDB
-//   parlance) from multiple different files, and allows the fields to be given
-//   names that are distinct from the grid names themselves. While a VDBObject
-//   _can_ be composed of multiple grids from arbitrary sources, this is done by
-//   calling `insertGrid()`, and doesn't track the file of origin (if there even
-//   was one). VDBObject is only guaranteed to reference file-backed data when
-//   constructed from a single filename and when the loaded grids have not been
-//   modified subsequently.
-//
-// While there is scope for extending VDBObject to provide a cleaner mapping, at
-// present this would have limited benefit. All our supported VDB-consuming
-// renderers have volume objects that reference only a single file, so we would
-// just be pushing the mismatch further down the pipeline. So for now we provide
-// the closest mapping we can, and issue warnings for any loss of data.
+// The closest analogue to `UsdVolVolume` in Cortex is `IECoreVDB::VDBObject`.
+// UsdVol provides schemas for referencing volume files on disk, one of which
+// is `OpenVDBAsset`. VDBObject maps directly to that schema and additionally
+// provides direct access to data via `openvdb::GridBase::Ptr`, making it
+// suitable for use in live volume generation and processing. We take
+// advantage of this in Gaffer by providing various nodes for manipulating
+// volumes.
+
 
 // Reading
 // =======
@@ -85,7 +70,7 @@ namespace
 
 IECore::ObjectPtr readVolume( pxr::UsdVolVolume &volume, pxr::UsdTimeCode time, const Canceller *canceller )
 {
-	std::string fileName;
+	IECoreVDB::VDBObjectPtr result;
 	for( const auto &[fieldName, fieldPath] : volume.GetFieldPaths() )
 	{
 		UsdVolOpenVDBAsset fieldAsset( volume.GetPrim().GetPrimAtPath( fieldPath ) );
@@ -103,30 +88,29 @@ IECore::ObjectPtr readVolume( pxr::UsdVolVolume &volume, pxr::UsdTimeCode time, 
 		{
 			fieldFileName = fieldFileNameData->readable();
 		}
-
-		if( fileName.empty() )
+		InternedString gridName;
+		if( auto gridNameData = runTimeCast<const InternedStringData>( DataAlgo::fromUSD( fieldAsset.GetFieldNameAttr(), time ) ) )
 		{
-			fileName = fieldFileName;
+			gridName = gridNameData->readable();
 		}
-		else if( fieldFileName != fileName )
+
+		std::optional<int> index;
+		if( auto indexData = runTimeCast<const IntData>( DataAlgo::fromUSD( fieldAsset.GetFieldIndexAttr(), time ) ) )
 		{
-			IECore::msg(
-				IECore::Msg::Warning, "IECoreVDB::VolumeAlgo::readVolume",
-				"Ignoring file \"" + fieldFileName + "\" from field \"" + fieldPath.GetAsString() + "\""
-			);
+			index = indexData->readable();
+		}
+
+		if( !fieldFileName.empty() && !gridName.string().empty() )
+		{
+			if( !result )
+			{
+				result = new IECoreVDB::VDBObject();
+			}
+			result->insertField( fieldFileName, fieldName, gridName, index );
 		}
 	}
 
-	if( fileName.empty() )
-	{
-		IECore::msg(
-			IECore::Msg::Warning, "IECoreVDB::VolumeAlgo::readVolume",
-			"No file found for \"" + volume.GetPrim().GetPath().GetAsString() + "\""
-		);
-		return nullptr;
-	}
-
-	return new IECoreVDB::VDBObject( fileName );
+	return result;
 }
 
 bool volumeMightBeTimeVarying( pxr::UsdVolVolume &volume )
@@ -175,26 +159,31 @@ pxr::TfToken gridClass( const openvdb::GridBase *grid )
 
 bool writeVolume( const IECoreVDB::VDBObject *object, const pxr::UsdStagePtr &stage, const pxr::SdfPath &path, pxr::UsdTimeCode time )
 {
-	if( !object->unmodifiedFromFile() )
-	{
-		IECore::msg(
-			IECore::Msg::Warning, "IECoreVDB::VolumeAlgo::writeVolume",
-			"Not writing \"" + path.GetAsString() + "\"because VDBObject is not backed by a file"
-		);
-		return false;
-	}
-
 	auto volume = UsdVolVolume::Define( stage, path );
 
-	for( const auto &gridName : object->gridNames() )
+	for( const auto &fieldName : object->fieldNames() )
 	{
-		const TfToken gridNameToken( gridName );
-		auto fieldPath = path.AppendChild( gridNameToken );
+		IECoreVDB::VDBObject::ConstFieldPtr field = object->readableField( fieldName );
+		assert( field );
+
+		const TfToken fieldNameToken( fieldName );
+		auto fieldPath = path.AppendChild( fieldNameToken );
 		auto fieldAsset = UsdVolOpenVDBAsset::Define( stage, fieldPath );
-		fieldAsset.CreateFilePathAttr().Set( SdfAssetPath( object->fileName() ), time );
-		fieldAsset.CreateFieldNameAttr().Set( gridNameToken );
-		fieldAsset.CreateFieldClassAttr().Set( gridClass( object->findGrid( gridName ).get() ) );
-		volume.CreateFieldRelationship( gridNameToken, fieldPath );
+		fieldAsset.CreateFilePathAttr().Set( SdfAssetPath( field->fileName() ), time );
+
+		openvdb::GridBase::ConstPtr grid = field->grid();
+		assert( grid );
+
+		fieldAsset.CreateFieldNameAttr().Set( TfToken( grid->getName() ) );
+		fieldAsset.CreateFieldClassAttr().Set( gridClass( grid.get() ) );
+
+		IECoreVDB::VDBObject::Index index = field->index();
+		if( index )
+		{
+			fieldAsset.CreateFieldIndexAttr().Set( index.value() );
+		}
+
+		volume.CreateFieldRelationship( fieldNameToken, fieldPath );
 	}
 
 	return true;
