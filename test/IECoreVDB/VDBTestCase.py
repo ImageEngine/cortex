@@ -34,7 +34,7 @@
 #
 ##########################################################################
 
-import os
+import pathlib
 
 import unittest
 import IECore
@@ -46,14 +46,5 @@ class VDBTestCase( unittest.TestCase ) :
 
 	def setUp( self ) :
 		unittest.TestCase.setUp( self )
-		self.dataDir = os.path.join( os.path.dirname( __file__ ),  "data")
+		self.dataDir = pathlib.Path( __file__ ).parent / "data"
 		self.filters = [] # need to keep hold of the filters for the duration of the test
-
-	def setFilter(self, node, path = '/vdb'):
-
-		pathFilter = GafferScene.PathFilter( "PathFilter" )
-		pathFilter["paths"].setValue( IECore.StringVectorData( [ path ] ) )
-		self.filters.append( pathFilter )
-
-		node["filter"].setInput( pathFilter["out"] )
-

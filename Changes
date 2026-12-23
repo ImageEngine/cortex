@@ -1,7 +1,29 @@
 10.8.x.x (relative to 10.8.0.0a2)
 ========
 
+Improvements
+------------
 
+- VDBScene : Added support for loading a VDB file containing multiple grids with the same name. Such files now result in multiple scene locations.
+
+API
+---
+
+- VDBObject :
+  - Added `VDBObject::Field` class for storing data about fields. `VDBObject` stores a map of `Field` objects which in turn store VDB grid data. Fields are addressed by the field name stored by `VDBObject`, which may be different from the VDB grid name.
+  - `Field` stores a file name, allowing a single `VDBObject` to source grid data from multiple VDB files.
+  - Added `loadAll()` static method to load a VDB file that may contain multiple grids with the same name.
+  - Added `load()` static method to load a VDB file that is known to contain all unique grid names. VDB will warn when accessing grid data if more than one grid has the same name.
+
+Breaking Changes
+----------------
+
+- VDBObject :
+  - Removed methods for inserting, removing and accessing OpenVDB grid objects and replaced them with methods for working with `VDBObject::Field` objects.
+  - Removed deprecated `metadata()` method. Metadata can be read and modfied directly on objects returned by `VDBObject::Field::grid()`.
+  - Changed `fileName()` to return a non-empty value only if all fields are sourced from the same file and have not been modified since they were loaded from file.
+  - Removed `unmodifiedFromFile()` method. A non-empty return value from `fileName()` gives the equivalent information.
+- VDBScene : Reading a VDB file containing multiple grids with the same name will now create multiple scene locations.
 
 10.8.0.0a2 (relative to 10.8.0.0a1)
 ==========

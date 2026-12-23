@@ -34,7 +34,6 @@
 #
 ##########################################################################
 
-import os
 import imath
 
 import IECore
@@ -46,25 +45,30 @@ from VDBTestCase import VDBTestCase
 class SceneInterfaceTest( VDBTestCase ) :
 	def setUp( self ) :
 		VDBTestCase.setUp( self )
-		self.sourcePath = os.path.join(self.dataDir, "smoke.vdb")
-		self.sceneInterface = IECoreScene.SceneInterface.create( self.sourcePath, IECore.IndexedIO.OpenMode.Read )
+		self.__multiSourcePath = self.dataDir / "multiGrid.vdb"
+		self.__singleSourcePath = self.dataDir / "smoke.vdb"
 
-	def testCanLoading( self ) :
-		self.assertEqual( self.sceneInterface.hasObject(), True )
-		self.assertEqual( self.sceneInterface.fileName(), self.sourcePath )
-		self.assertEqual( self.sceneInterface.pathAsString(), "/" )
-		self.assertEqual( self.sceneInterface.name(), "" )
-		self.assertEqual( self.sceneInterface.hasBound(), True )
+	def testVDBChildNames( self ) :
 
-	def testSingleVDBChildName( self ) :
-		self.assertEqual( self.sceneInterface.childNames(), ["vdb"] )
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		self.assertEqual( singleInterface.childNames(), ["vdb"] )
+
+		multiInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		self.assertEqual( multiInterface.childNames(), ["vdb", "vdb1"] )
+
+		singleFlameInterface = IECoreScene.SceneInterface.create( str( self.dataDir / "multiGridSingleFlameGrid.vdb" ), IECore.IndexedIO.OpenMode.Read )
+		self.assertEqual( singleFlameInterface.childNames(), ["vdb", "vdb1"] )
 
 	def testCanGetChildVDBLocation( self ):
-		self.assertEqual( self.sceneInterface.hasChild("vdb"), True)
-		childSceneInterface = self.sceneInterface.child("vdb")
-		self.assertEqual( childSceneInterface.childNames(), [])
+		multipleInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		for child in [ "vdb", "vdb1" ] :
+			with self.subTest( child = child ) :
+				self.assertEqual( multipleInterface.hasChild(child), True)
+				childSceneInterface = multipleInterface.child(child)
+				self.assertEqual( childSceneInterface.childNames(), [])
 
 	def testIdentityTransform( self ) :
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
 		matrixArray = [
 			1, 0, 0, 0,
 			0, 1, 0, 0,
@@ -75,108 +79,161 @@ class SceneInterfaceTest( VDBTestCase ) :
 		m44 = imath.M44d( *matrixArray )
 		m44Data = IECore.M44dData( m44 )
 
-		transformData = self.sceneInterface.readTransform( 0.0 )
+		transformData = singleInterface.readTransform( 0.0 )
 		self.assertEqual(transformData, m44Data)
 
-		transform = self.sceneInterface.readTransformAsMatrix( 0.0 )
+		transform = singleInterface.readTransformAsMatrix( 0.0 )
 		self.assertEqual(transform, m44)
 
 	def testCanReadBounds( self ) :
-		bound = self.sceneInterface.readBound( 0.0 )
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		bound = singleInterface.readBound( 0.0 )
 
 		expectedBound = imath.Box3d(
-			imath.V3d( [-33.809524536132812, -12.380952835083008, -26.190475463867188] ),
-			imath.V3d( [19.047618865966797, 93.333335876464844, 27.142856597900391] )
+			imath.V3d( [-6.9, -0.1, -2.0] ),
+			imath.V3d( [26.7, 6.4, 5.3] )
 		)
 
-		self.assertEqual(bound, expectedBound)
+		for i in range( 0, 3 ) :
+			self.assertAlmostEqual( bound.min()[i], expectedBound.min()[i], places = 5 )
+			self.assertAlmostEqual( bound.max()[i], expectedBound.max()[i], places = 5 )
 
-	def testCanReadVBObject( self ) :
-		vdb = self.sceneInterface.child( "vdb" )
+	def testReadSingleVDBObject( self ) :
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
+
+		self.assertEqual( singleInterface.hasObject(), True )
+		self.assertEqual( singleInterface.fileName(), self.__singleSourcePath.as_posix() )
+		self.assertEqual( singleInterface.pathAsString(), "/" )
+		self.assertEqual( singleInterface.name(), "" )
+		self.assertEqual( singleInterface.hasBound(), True )
+
+		vdb = singleInterface.child( "vdb" )
 		vdbObject = vdb.readObject( 0.0 )
 
 		self.assertTrue( isinstance( vdbObject, IECoreVDB.VDBObject ) )
-		self.assertEqual(vdbObject.gridNames(), ['density'])
+		self.assertEqual( set( vdbObject.fieldNames() ), { "density" } )
 
+	def testReadMultiVDBObject( self ) :
+		multiInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+
+		self.assertEqual( multiInterface.hasObject(), True )
+		self.assertEqual( multiInterface.fileName(), self.__multiSourcePath.as_posix() )
+		self.assertEqual( multiInterface.pathAsString(), "/" )
+		self.assertEqual( multiInterface.name(), "" )
+		self.assertEqual( multiInterface.hasBound(), True )
+
+		for child in [ "vdb", "vdb1" ] :
+			with self.subTest( child = child ) :
+				vdb = multiInterface.child( child )
+				vdbObject = vdb.readObject( 0.0 )
+
+				self.assertTrue( isinstance( vdbObject, IECoreVDB.VDBObject ) )
+				self.assertEqual( set( vdbObject.fieldNames() ), { "density", "flame", "vel", "temperature" } )
 
 	def testHashesDontChangeOverTime( self ) :
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.TransformHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.TransformHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.TransformHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.TransformHash, 1.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.AttributesHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.AttributesHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.AttributesHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.AttributesHash, 1.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 1.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 1.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 1.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.HierarchyHash, 0.0 ),
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.HierarchyHash, 1.0 )
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.HierarchyHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.HierarchyHash, 1.0 )
 		)
 
-	def testHashesForRootAndVDBLocation( self ):
-		childSceneInterface = self.sceneInterface.child("vdb")
+	def testHashesForRootAndSingleVDBLocation( self ):
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
+
+		childSceneInterface = singleInterface.child( "vdb" )
 
 		self.assertNotEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
 			childSceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 )
 		)
 
 		self.assertNotEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
 			childSceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 ),
 			childSceneInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 )
 		)
 
+	def testHashesForRootAndMultipleVDBLocations( self ):
+		multipleInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		for child in [ "vdb", "vdb1" ] :
+			with self.subTest( child = child ) :
+				childSceneInterface = multipleInterface.child( child )
+
+				self.assertNotEqual(
+					multipleInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
+					childSceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 )
+				)
+
+				self.assertNotEqual(
+					multipleInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
+					childSceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 )
+				)
+
+				self.assertNotEqual(
+					multipleInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 ),
+					childSceneInterface.hash( IECoreScene.SceneInterface.HashType.BoundHash, 0.0 )
+				)
+
 	def testHashesDifferentFiles( self ):
-		sourcePath = os.path.join(self.dataDir, "sphere.vdb")
-		sphereRoot = IECoreScene.SceneInterface.create( sourcePath, IECore.IndexedIO.OpenMode.Read )
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
+
+		sourcePath = self.dataDir / "sphere.vdb"
+		sphereRoot = IECoreScene.SceneInterface.create( str( sourcePath ), IECore.IndexedIO.OpenMode.Read )
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
 			sphereRoot.hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.child("vdb").hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
+			singleInterface.child("vdb").hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 ),
 			sphereRoot.child("vdb").hash( IECoreScene.SceneInterface.HashType.ChildNamesHash, 0.0 )
 		)
 
 		self.assertEqual(
-			self.sceneInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
+			singleInterface.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
 			sphereRoot.hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 )
 		)
 
 		self.assertNotEqual(
-			self.sceneInterface.child("vdb").hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
+			singleInterface.child("vdb").hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 ),
 			sphereRoot.child("vdb").hash( IECoreScene.SceneInterface.HashType.ObjectHash, 0.0 )
 		)
 
 	def testSets( self ):
 		# VDB Scene doesn't support sets and it should return an empty set
 		# and the hash should be unchanging for any location / setname / vdb file
-		sourcePath = os.path.join(self.dataDir, "sphere.vdb")
-		sphereRoot = IECoreScene.SceneInterface.create( sourcePath, IECore.IndexedIO.OpenMode.Read )
+		sourcePath = self.dataDir / "sphere.vdb"
+		sphereRoot = IECoreScene.SceneInterface.create( str( sourcePath ), IECore.IndexedIO.OpenMode.Read )
 
 		vdb = sphereRoot.child( "vdb" )
 
@@ -186,31 +243,90 @@ class SceneInterfaceTest( VDBTestCase ) :
 		# all locations should have the same setHash
 		self.assertEqual( vdb.hashSet("a"), sphereRoot.hashSet("b") )
 
-		sourcePath = os.path.join(self.dataDir, "smoke.vdb")
-		smokeRoot = IECoreScene.SceneInterface.create( sourcePath, IECore.IndexedIO.OpenMode.Read )
+		smokeRoot = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
 
 		vdb2 = smokeRoot.child( "vdb" )
 		self.assertEqual( vdb.hashSet("c"), vdb2.hashSet("d") )
 		self.assertEqual( vdb2.hashSet("f"), smokeRoot.hashSet("e") )
 
 	def testMissingChildBehaviour( self ) :
-		with self.assertRaises(RuntimeError):
-			self.sceneInterface.child("noChildHere", IECoreScene.SceneInterface.MissingBehaviour.ThrowIfMissing )
+		interface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
 
-		c = self.sceneInterface.child("noChildHere", IECoreScene.SceneInterface.MissingBehaviour.NullIfMissing )
-		self.assertEqual(c, None)
+		with self.assertRaises( RuntimeError ) :
+			interface.child( "noChildHere", IECoreScene.SceneInterface.MissingBehaviour.ThrowIfMissing )
 
-		with self.assertRaises(RuntimeError):
-			c = self.sceneInterface.child("noChildHere", IECoreScene.SceneInterface.MissingBehaviour.CreateIfMissing )
+		c = interface.child( "noChildHere", IECoreScene.SceneInterface.MissingBehaviour.NullIfMissing )
+		self.assertEqual( c, None )
+
+		with self.assertRaises( RuntimeError ):
+			c = interface.child( "noChildHere", IECoreScene.SceneInterface.MissingBehaviour.CreateIfMissing )
+
+	def testScene( self ) :
+		for fileName in [ self.__singleSourcePath, self.__multiSourcePath ] :
+			interface = IECoreScene.SceneInterface.create( str( fileName ), IECore.IndexedIO.OpenMode.Read )
+
+			with self.assertRaises( RuntimeError ) :
+				interface.scene( ["noChildHere"], IECoreScene.SceneInterface.MissingBehaviour.ThrowIfMissing )
+			with self.assertRaises( RuntimeError ) :
+				interface.scene( ["vdb5"], IECoreScene.SceneInterface.MissingBehaviour.ThrowIfMissing )
+
+			c = interface.scene( ["noChildHere"], IECoreScene.SceneInterface.MissingBehaviour.NullIfMissing )
+			self.assertEqual( c, None )
+			c = interface.scene( ["vdb5"], IECoreScene.SceneInterface.MissingBehaviour.NullIfMissing )
+			self.assertEqual( c, None )
+
+			with self.assertRaises( RuntimeError ):
+				c = interface.scene( ["noChildHere"], IECoreScene.SceneInterface.MissingBehaviour.CreateIfMissing )
+			with self.assertRaises( RuntimeError ):
+				c = interface.scene( ["vdb5"], IECoreScene.SceneInterface.MissingBehaviour.CreateIfMissing )
+
+			c = interface.scene( ["vdb"] )
+			self.assertIsNotNone( c )
+
+			gc = c.scene( ["vdb"] )
+			self.assertEqual( gc.path(), [ "vdb" ] )
+			self.assertEqual( c.readObject( 0 ), gc.readObject( 0 ) )
 
 	def testHasChild( self ) :
-		self.assertTrue( self.sceneInterface.hasChild("vdb") )
-		self.assertFalse( self.sceneInterface.hasChild("noChild") )
+		missingChildNames = [ "noChildHere", "vdb5", "vdbNotANumber", "vdb[ImInABracket]", "vdb[-1]" ]
 
-		vdb = self.sceneInterface.child( "vdb" )
-		self.assertFalse( vdb.hasChild("noChild") )
+		singleInterface = IECoreScene.SceneInterface.create( str( self.__singleSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		self.assertTrue( singleInterface.hasChild("vdb") )
+
+		for n in missingChildNames :
+			with self.subTest( n = n ) :
+				self.assertFalse( singleInterface.hasChild( n ) )
+
+		vdb = singleInterface.child( "vdb" )
+		for n in missingChildNames :
+			with self.subTest( n = n ) :
+				self.assertFalse( vdb.hasChild( n ) )
+
+		multiInterface = IECoreScene.SceneInterface.create( str( self.__multiSourcePath ), IECore.IndexedIO.OpenMode.Read )
+		self.assertTrue( multiInterface.hasChild( "vdb" ) )
+
+		for n in missingChildNames :
+			with self.subTest( n = n ) :
+				self.assertFalse( multiInterface.hasChild( n ) )
+
+		vdb = multiInterface.child( "vdb" )
+		for n in missingChildNames :
+			with self.subTest( n = n ) :
+				self.assertFalse( vdb.hasChild( n ) )
+
+	def testEmptyFile( self ) :
+		missingInterface = IECoreScene.SceneInterface.create( str( self.dataDir / "empty.vdb" ), IECore.IndexedIO.OpenMode.Read )
+
+		self.assertEqual( missingInterface.childNames(), [ "vdb" ] )
+
+		vdb = missingInterface.child( "vdb" )
+		self.assertIsNotNone( vdb )
+		self.assertEqual( vdb.readObject( 0 ), IECoreVDB.VDBObject() )
+
+		vdb = missingInterface.scene( ["vdb"] )
+		self.assertIsNotNone( vdb )
+		self.assertEqual( vdb.readObject( 0 ), IECoreVDB.VDBObject() )
 
 
 if __name__ == "__main__":
 	unittest.main()
-
