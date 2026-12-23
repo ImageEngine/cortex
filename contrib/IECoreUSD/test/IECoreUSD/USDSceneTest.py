@@ -5128,7 +5128,7 @@ class USDSceneTest( unittest.TestCase ) :
 				shaderNetwork = IECoreScene.ShaderNetwork(
 					shaders = {
 						"output" : IECoreScene.Shader( "PxrDiffuse", "ri:surface" ),
-						"texture" : IECoreScene.Shader( "Pattern/Noise", "osl:shader" ),
+						"texture" : IECoreScene.Shader( "Hypothetical/Nested/Directory/CustomShader", "osl:shader" ),
 						"scale" : IECoreScene.Shader( "floatAttribute", "osl:shader" ),
 					},
 					connections = [
@@ -5155,9 +5155,9 @@ class USDSceneTest( unittest.TestCase ) :
 					next( p for p in stage.Traverse() if p.IsA( pxr.UsdShade.Shader ) and p.GetName() == "texture" )
 				)
 				if conformant :
-					self.assertEqual( textureShader.GetShaderId(), "Noise" )
+					self.assertEqual( textureShader.GetShaderId(), "CustomShader" )
 				else :
-					self.assertEqual( textureShader.GetShaderId(), "osl:Pattern/Noise" )
+					self.assertEqual( textureShader.GetShaderId(), "osl:Hypothetical/Nested/Directory/CustomShader" )
 
 				scaleShader = pxr.UsdShade.Shader(
 					next( p for p in stage.Traverse() if p.IsA( pxr.UsdShade.Shader ) and p.GetName() == "scale" )
@@ -5175,13 +5175,13 @@ class USDSceneTest( unittest.TestCase ) :
 				if conformant :
 					# Can't round trip. We will need to adjust our usage to avoid shaders
 					# nested in directories.
-					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).name, "Noise" )
+					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).name, "CustomShader" )
 					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).type, "surface" )
 					self.assertEqual( loadedShaderNetwork.getShader( "scale" ).name, "floatAttribute" )
 					self.assertEqual( loadedShaderNetwork.getShader( "scale" ).type, "surface" )
 				else :
 					# Round tripped exactly.
-					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).name, "Pattern/Noise" )
+					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).name, "Hypothetical/Nested/Directory/CustomShader" )
 					self.assertEqual( loadedShaderNetwork.getShader( "texture" ).type, "osl:shader" )
 					self.assertEqual( loadedShaderNetwork.getShader( "scale" ).name, "floatAttribute" )
 					self.assertEqual( loadedShaderNetwork.getShader( "scale" ).type, "osl:shader" )
