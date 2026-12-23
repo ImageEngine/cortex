@@ -241,7 +241,7 @@ const JoinAdapter &findJoinAdapter( const std::string &destinationShaderType, IE
 const bool g_defaultAdapterRegistrations = [] () {
 
 	ShaderPtr splitter = new Shader(
-		"MaterialX/mx_swizzle_color_float", "osl:shader"
+		"mx_swizzle_color_float", "osl:shader"
 	);
 
 	for( auto c : string( "rgbaxyz" ) )
@@ -255,7 +255,7 @@ const bool g_defaultAdapterRegistrations = [] () {
 		);
 	}
 
-	ShaderPtr joiner = new Shader( "MaterialX/mx_pack_color", "osl:shader" );
+	ShaderPtr joiner = new Shader( "mx_pack_color", "osl:shader" );
 	for( auto t : { V2iDataTypeId, V3iDataTypeId, V2fDataTypeId, V3fDataTypeId, Color3fDataTypeId, Color4fDataTypeId } )
 	{
 		ShaderNetworkAlgo::registerJoinAdapter(
@@ -985,8 +985,8 @@ IECore::ConstCompoundDataPtr collapseRampParametersInternal( const IECore::Const
 
 const std::string g_oslShader( "osl:shader" );
 
-const std::string g_colorToArrayAdapter( "Utility/__ColorToArray" );
-const std::string g_floatToArrayAdapter( "Utility/__FloatToArray" );
+const std::string g_colorToArrayAdapter( "__gfrColorToArray" );
+const std::string g_floatToArrayAdapter( "__gfrFloatToArray" );
 
 const int maxArrayInputAdapterSize = 32;
 const InternedString g_arrayInputNames[maxArrayInputAdapterSize] = {

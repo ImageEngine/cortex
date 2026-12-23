@@ -265,9 +265,9 @@ class ShaderNetworkAlgoTest( unittest.TestCase ) :
 		IECoreScene.ShaderNetworkAlgo.removeComponentConnectionAdapters( convertBack )
 
 		connectionDict = dict( [ ( i.destination.name, i ) for i in converted.inputConnections( "dest" ) ] )
-		self.assertEqual( converted.getShader( connectionDict["a"].source.shader ).name, "MaterialX/mx_pack_color" )
-		self.assertEqual( converted.getShader( connectionDict["b"].source.shader ).name, "MaterialX/mx_pack_color" )
-		self.assertEqual( converted.getShader( connectionDict["c"].source.shader ).name, "MaterialX/mx_swizzle_color_float" )
+		self.assertEqual( converted.getShader( connectionDict["a"].source.shader ).name, "mx_pack_color" )
+		self.assertEqual( converted.getShader( connectionDict["b"].source.shader ).name, "mx_pack_color" )
+		self.assertEqual( converted.getShader( connectionDict["c"].source.shader ).name, "mx_swizzle_color_float" )
 
 		# With a prefix that doesn't match, nothing happens
 		self.assertEqual( prefixMismatch, network )
@@ -385,7 +385,7 @@ class ShaderNetworkAlgoTest( unittest.TestCase ) :
 		shaderNetworkExpandedGood = IECoreScene.ShaderNetwork(
 			shaders = {
 				"source" : IECoreScene.Shader( "source" ),
-				"adapt" : IECoreScene.Shader( "Utility/__ColorToArray", "osl:shader" ),
+				"adapt" : IECoreScene.Shader( "__gfrColorToArray", "osl:shader" ),
 				"test" : IECoreScene.Shader( "test", "osl:shader", parmsExpanded )
 			},
 			output = "test"
