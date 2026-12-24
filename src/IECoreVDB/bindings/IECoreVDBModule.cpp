@@ -58,15 +58,48 @@ using namespace IECoreVDB;
 namespace
 {
 
-boost::python::list gridNames( VDBObject::Ptr vdbObject )
+list loadAll( const std::string &fileName )
 {
 	boost::python::list result;
-	std::vector<std::string> names = vdbObject->gridNames();
+	const std::vector<VDBObjectPtr> vdbObjects = VDBObject::loadAll( fileName );
+	for( const auto &o : vdbObjects )
+	{
+		result.append( o );
+	}
+
+	return result;
+}
+
+void insertFieldFromFile( VDBObjectPtr vdbObject, const std::string &fileName, const std::string &fieldName, const std::string &gridName, object i )
+{
+	VDBObject::Index index;
+	if( i != object() )
+	{
+		index = extract<int>( i );
+	}
+
+	vdbObject->insertField( fileName, fieldName, gridName, index );
+}
+
+list fieldNames( VDBObjectPtr vdbObject )
+{
+	boost::python::list result;
+	std::vector<std::string> names = vdbObject->fieldNames();
 	for( const auto &name : names )
 	{
 		result.append( name );
 	}
 	return result;
+}
+
+object fieldIndex( const VDBObject::Field &field )
+{
+	auto i = field.index();
+	if( i )
+	{
+		return object( i.value() );
+	}
+	return object();
 }
 
 } // namespace
@@ -80,16 +113,29 @@ BOOST_PYTHON_MODULE( _IECoreVDB )
 	IECorePython::PyBindConverter<openvdb::GridBase::Ptr>::registerConverters();
 #endif
 
-	IECorePython::RunTimeTypedClass<VDBObject>()
-		.def(init<const std::string &>())
-		.def(init<>())
-		.def("gridNames", &::gridNames)
-		.def("metadata", &VDBObject::metadata)
-		.def("removeGrid", &VDBObject::removeGrid)
-		.def( "findGrid", (openvdb::GridBase::Ptr (VDBObject::*)( const std::string &name ))&VDBObject::findGrid )
-		.def( "insertGrid", &VDBObject::insertGrid )
-		.def("unmodifiedFromFile", &VDBObject::unmodifiedFromFile)
-		.def("fileName", &VDBObject::fileName)
+	object vdbObject = IECorePython::RunTimeTypedClass<VDBObject>()
+		.def( init<>() )
+		.def( "load", ( VDBObjectPtr (*)(const std::string &) )&VDBObject::load ).staticmethod( "load" )
+		.def( "loadAll", &::loadAll ).staticmethod( "loadAll" )
+		.def( "insertField", &insertFieldFromFile )
+		.def( "insertField", ( void (VDBObject::*)( const std::string &, openvdb::GridBase::Ptr grid ) )&VDBObject::insertField )
+		.def( "removeField", &VDBObject::removeField )
+		.def( "writableField", &VDBObject::writableField )
+		.def( "fieldNames", &::fieldNames )
+		.def( "fileName", &VDBObject::fileName )
+	;
+
+	{
+		scope field( vdbObject );
+
+		IECorePython::RefCountedClass<VDBObject::Field, IECore::RefCounted>( "Field" )
+			.def( "fileName", &VDBObject::Field::fileName )
+			.def( "hash", &VDBObject::Field::hash )
+			.def( "grid", ( openvdb::GridBase::Ptr ( VDBObject::Field::* )() )&VDBObject::Field::grid )
+			.def( "uniqueGridName", &VDBObject::Field::uniqueGridName )
+			.def( "bound", &VDBObject::Field::bound )
+			.def( "index", &::fieldIndex )
 		;
+	}
 
 }

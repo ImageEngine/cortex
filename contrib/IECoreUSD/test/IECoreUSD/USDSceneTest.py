@@ -4616,21 +4616,29 @@ class USDSceneTest( unittest.TestCase ) :
 		vdbObject = child.readObject( 0 )
 		self.assertIsInstance( vdbObject, IECoreVDB.VDBObject )
 		self.assertTrue( pathlib.Path( vdbObject.fileName() ).samefile( "test/IECoreVDB/data/smoke.vdb" ) )
-		self.assertTrue( vdbObject.unmodifiedFromFile() )
+		self.assertEqual( vdbObject.fieldNames(), ["density"] )
+
+		field = vdbObject.writableField( "density" )
+		self.assertIsNotNone( field )
+		self.assertEqual( field.fileName(), "" )
+		self.assertEqual( field.index(), None )
 
 	@unittest.skipIf( not haveVDB, "No IECoreVDB" )
 	def testWriteVDBObject( self ) :
 
 		import IECoreVDB
 
-		vdbFileName = "./test/IECoreVDB/data/smoke.vdb"
-		vdbObject = IECoreVDB.VDBObject( vdbFileName )
+		vdbObject = IECoreVDB.VDBObject()
+		smokeFile = "test/IECoreVDB/data/smoke.vdb"
+		multiGridFile = "test/IECoreVDB/data/multiGrid.vdb"
+		vdbObject.insertField( smokeFile, "IShouldBeCalledDensity", "density", None )
+		vdbObject.insertField( multiGridFile, "kelvins", "temperature", 1 )
 
 		# Write via SceneInterface
 
-		fileName = os.path.join( self.temporaryDirectory(), "volume.usda" )
-		root = IECoreScene.SceneInterface.create( fileName, IECore.IndexedIO.OpenMode.Write )
-		child = root.createChild( "smoke" )
+		fileName = os.path.join( self.temporaryDirectory(), "mixedVolume.usda" )
+		root = IECoreScene.SceneInterface.create( str( fileName ), IECore.IndexedIO.OpenMode.Write )
+		child = root.createChild( "vdb" )
 		child.writeObject( vdbObject, 0 )
 
 		del root, child
@@ -4638,17 +4646,28 @@ class USDSceneTest( unittest.TestCase ) :
 		# Verify via USD API
 
 		stage = pxr.Usd.Stage.Open( fileName )
-		volume = pxr.UsdVol.Volume( stage.GetPrimAtPath( "/smoke" ) )
+		volume = pxr.UsdVol.Volume( stage.GetPrimAtPath( "/vdb" ) )
 		self.assertTrue( volume )
-		self.assertTrue( volume.HasFieldRelationship( "density" ) )
-		self.assertEqual( volume.GetFieldPath( "density" ), "/smoke/density" )
-		self.assertEqual( volume.GetPrim().GetChildrenNames(), [ "density" ] )
 
-		field = pxr.UsdVol.OpenVDBAsset( stage.GetPrimAtPath( "/smoke/density" ) )
-		self.assertTrue( field )
-		self.assertEqual( field.GetFieldNameAttr().Get( 0 ), "density" )
-		self.assertEqual( field.GetFilePathAttr().Get( 0 ), vdbFileName )
-		self.assertEqual( field.GetFieldClassAttr().Get( 0 ), "GRID_FOG_VOLUME" )
+		self.assertEqual( set( volume.GetPrim().GetChildrenNames() ), { "IShouldBeCalledDensity", "kelvins" } )
+		self.assertTrue( volume.HasFieldRelationship( "IShouldBeCalledDensity" ) )
+		self.assertTrue( volume.HasFieldRelationship( "kelvins" ) )
+		self.assertEqual( volume.GetFieldPath( "IShouldBeCalledDensity" ), "/vdb/IShouldBeCalledDensity" )
+		self.assertEqual( volume.GetFieldPath( "kelvins" ), "/vdb/kelvins" )
+
+		densityField = pxr.UsdVol.OpenVDBAsset( stage.GetPrimAtPath( "/vdb/IShouldBeCalledDensity" ) )
+		self.assertTrue( densityField )
+		self.assertEqual( densityField.GetFieldNameAttr().Get( 0 ), "density" )
+		self.assertEqual( densityField.GetFilePathAttr().Get( 0 ).path, smokeFile )
+		self.assertEqual( densityField.GetFieldClassAttr().Get( 0 ), "GRID_FOG_VOLUME" )
+		self.assertFalse( densityField.GetFieldIndexAttr().Get( 0 ) )
+
+		tempField = pxr.UsdVol.OpenVDBAsset( stage.GetPrimAtPath( "/vdb/kelvins" ) )
+		self.assertTrue( tempField )
+		self.assertEqual( tempField.GetFieldNameAttr().Get( 0 ), "temperature" )
+		self.assertEqual( tempField.GetFilePathAttr().Get( 0 ).path, multiGridFile )
+		self.assertEqual( tempField.GetFieldClassAttr().Get( 0 ), "GRID_FOG_VOLUME" )
+		self.assertEqual( tempField.GetFieldIndexAttr().Get( 0 ), 1 )
 
 	def testUnconnectedMaterialOutput( self ) :
 
@@ -4981,7 +5000,10 @@ class USDSceneTest( unittest.TestCase ) :
 
 		fileName = os.path.dirname( __file__ ) + "/data/volumeWithEmptyField.usda"
 		root = IECoreScene.SceneInterface.create( fileName, IECore.IndexedIO.OpenMode.Read )
-		self.assertIsNone( root.child( "volume" ).readObject( 0 ) )
+		self.assertIsNone( root.child( "volumeMissingFile" ).readObject( 0 ) )
+		self.assertIsNone( root.child( "volumeMissingField" ).readObject( 0 ) )
+		self.assertIsNone( root.child( "volumeMissingGrid" ).readObject( 0 ) )
+		self.assertIsNotNone( root.child( "volumeMissingIndex" ).readObject( 0 ) )
 
 	def testTimeCodeClamping( self ) :
 

@@ -46,6 +46,9 @@
 #include "boost/iostreams/stream.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <numeric>
+#include <unordered_set>
 
 using namespace IECore;
 using namespace IECoreVDB;
@@ -118,192 +121,285 @@ const bool g_initialised = [] () {
 
 } ();
 
+std::pair<std::string, VDBObject::Index> parseGridName( const std::string &gridName )
+{
+	VDBObject::Index index;
+
+	if( gridName.back() != ']' )
+	{
+		return { gridName, index };
+	}
+
+	const size_t bracketPosition = gridName.find( '[' );
+
+	const std::string fieldName = gridName.substr( 0, bracketPosition );
+
+	try
+	{
+		index = bracketPosition != std::string::npos ? std::stoi( gridName.substr( bracketPosition + 1 ) ) : VDBObject::Index();
+	}
+	catch( std::exception & )
+	{
+		return { gridName, index };
+	}
+
+	return { fieldName, index };
 }
+
+}  // namespace
 
 IE_CORE_DEFINEOBJECTTYPEDESCRIPTION( VDBObject );
 
 const unsigned int VDBObject::m_ioVersion = 0;
 
-VDBObject::VDBObject() : m_unmodifiedFromFile( false )
+VDBObject::VDBObject()
 {
-}
-
-VDBObject::VDBObject( const std::string &filename ) : m_unmodifiedFromFile( true )
-{
-	// note it seems fine for this file object to go out of scope
-	// and grids are still able to pull in additional grid data
-	m_lockedFile.reset( new LockedFile( new openvdb::io::File( filename ) ) );
-	// prevents a local tmp copy of the VDB for all file sizes
-	// if this is not set then  small VDB files are copied locally before reading
-	m_lockedFile->file->setCopyMaxBytes( 0 );
-	m_lockedFile->file->open(); //lazy loading of grid data is default enabling OPENVDB_DISABLE_DELAYED_LOAD will load the grids up front
-
-	openvdb::GridPtrVecPtr grids = m_lockedFile->file->readAllGridMetadata();
-
-	if ( !grids )
-	{
-		throw IECore::Exception( "VDBObject::VDBObject - no grids " );
-	}
-
-	for (auto grid : *grids)
-	{
-		m_grids[grid->getName()] = HashedGrid ( grid, m_lockedFile ) ;
-	}
 }
 
 VDBObject::~VDBObject()
 {
 }
 
-openvdb::GridBase::ConstPtr VDBObject::findGrid( const std::string &name ) const
+VDBObjectPtr VDBObject::load( const std::string &fileName )
 {
-	auto it = m_grids.find(name);
-	if ( it != m_grids.end() )
+	VDBObjectPtr result = new VDBObject();
+
+	auto vdbFile = std::make_unique<openvdb::io::File>( fileName );
+	vdbFile->open();
+
+	std::unordered_set<std::string> visited;
+
+	for( auto it = vdbFile->beginName(), eIt = vdbFile->endName(); it != eIt; ++it )
 	{
-		return it->second.grid();
+		const auto &[fieldName, index] = parseGridName( it.gridName() );
+
+		if( visited.find( fieldName ) != visited.end() )
+		{
+			msg(
+				Msg::Level::Warning,
+				"VDBOBject::load()",
+				fmt::format(
+					"OpenVDB file \"{}\" contains multiple grids named \"{}\". Only the first will be loaded.",
+					fileName,
+					fieldName
+				)
+			);
+			continue;
+		}
+
+		result->insertField( fileName, fieldName, fieldName, index );
+		visited.insert( fieldName );
 	}
 
-	return openvdb::GridBase::Ptr();
+	return result;
 }
 
-openvdb::GridBase::Ptr VDBObject::findGrid( const std::string &name )
+std::vector<VDBObjectPtr> VDBObject::loadAll( const std::string &fileName )
 {
+	std::map<int, VDBObjectPtr> gridMap;
 
-	auto it = m_grids.find( name );
-	if ( it != m_grids.end() )
+	auto vdbFile = std::make_unique<openvdb::io::File>( fileName );
+	vdbFile->open();
+
+	for( auto it = vdbFile->beginName(), eIt = vdbFile->endName(); it != eIt; ++it )
 	{
-		m_unmodifiedFromFile = false;
-		it->second.markedAsEdited();
-		return it->second.grid();
+		const auto &[fieldName, index] = parseGridName( it.gridName() );
+
+		int mapIndex = index.value_or( 0 );
+		auto mapIt = gridMap.find( mapIndex );
+		if( mapIt == gridMap.end() )
+		{
+			VDBObjectPtr o = new VDBObject();
+			o->insertField( fileName, fieldName, fieldName, index );
+			gridMap.insert( { mapIndex, std::move( o ) } );
+			continue;
+		}
+		mapIt->second->insertField( fileName, fieldName, fieldName, index );
 	}
 
-	return openvdb::GridBase::Ptr();
-}
-
-std::vector<std::string> VDBObject::gridNames() const
-{
-	std::vector<std::string> outputGridNames;
-	for( const auto &it : m_grids )
+	std::vector<VDBObjectPtr> result;
+	result.reserve( gridMap.size() );
+	for( auto &[index, vdbObject] : gridMap )
 	{
-		outputGridNames.push_back( it.first );
+		result.push_back( std::move( vdbObject ) );
 	}
-	return outputGridNames;
+
+	return result;
 }
 
-void VDBObject::insertGrid( openvdb::GridBase::Ptr grid )
+void VDBObject::insertField( const std::string &fileName, const std::string &fieldName, const std::string &gridName, const Index index )
 {
-	m_unmodifiedFromFile = false;
-	m_grids[grid->getName()] = HashedGrid( grid, nullptr );
-}
-
-void VDBObject::removeGrid( const std::string &name )
-{
-	auto it = m_grids.find( name );
-
-	if ( it != m_grids.end() )
+	const std::string genericFileName = std::filesystem::path( fileName ).generic_string();
+	std::shared_ptr<Field::LockedFile> lockedFile;
+	for( const auto &[name, field] : m_fields )
 	{
-		m_unmodifiedFromFile = false;
-		m_grids.erase( it );
+		if( field->fileName() == genericFileName )
+		{
+			lockedFile = field->m_lockedFile;
+			break;
+		}
 	}
+
+	if( !lockedFile )
+	{
+		lockedFile = std::make_shared<Field::LockedFile>( new openvdb::io::File( fileName ) );
+		// prevents a local tmp copy of the VDB for all file sizes
+		// if this is not set then small VDB files are copied locally before reading
+		lockedFile->file->setCopyMaxBytes( 0 );
+		//lazy loading of grid data is default enabling OPENVDB_DISABLE_DELAYED_LOAD will load the grids up front
+		lockedFile->file->open();
+	}
+
+	Index checkedIndex = index;
+	openvdb::GridBase::Ptr grid;
+	{
+		std::scoped_lock<std::recursive_mutex> lock( lockedFile->mutex );
+		// Some DCCs always output the grid index, even if the grid name is unique.
+		// Getting grid data from OpenVDB will error in that case, so we
+		// remove the index if it is not applicable.
+		/// \todo Does this belong in IECoreUSD? That would require that module to be
+		/// dependent on OpenVDB, which it currently isn't.
+		if( index && index.value() == 0 )
+		{
+			const openvdb::GridPtrVecPtr allGridMeta = lockedFile->file->readAllGridMetadata();
+
+			const int gridNameCount = std::accumulate(
+				allGridMeta->cbegin(),
+				allGridMeta->cend(),
+				0,
+				[&gridName]( int a, const openvdb::GridBase::Ptr &b )
+				{
+					return a + ( b->getName() == gridName );
+				}
+			);
+			if( gridNameCount < 2 )
+			{
+				checkedIndex = std::nullopt;
+			}
+		}
+
+		const std::string uniqueName = gridName + ( checkedIndex ? ( "[" + std::to_string( checkedIndex.value() ) + "]" ) : "" );
+		grid = lockedFile->file->readGridMetadata( uniqueName );
+	}
+	insertField( fieldName, new Field( grid, lockedFile, checkedIndex ) );
+}
+
+void VDBObject::insertField( const std::string &fieldName, openvdb::GridBase::Ptr grid )
+{
+	VDBObject::FieldPtr field = new Field( grid );
+	insertField( fieldName, field );
+}
+
+void VDBObject::insertField( const std::string &fieldName, FieldPtr field )
+{
+	auto [it, inserted] = m_fields.insert( { fieldName, field } );
+	if( !inserted )
+	{
+		it->second = field;
+	}
+}
+
+void VDBObject::removeField( const std::string &fieldName )
+{
+	auto it = m_fields.find( fieldName );
+
+	if ( it != m_fields.end() )
+	{
+		m_fields.erase( it );
+	}
+}
+
+VDBObject::ConstFieldPtr VDBObject::readableField( const std::string &fieldName ) const
+{
+	auto it = m_fields.find( fieldName );
+	if ( it == m_fields.end() )
+	{
+		return nullptr;
+	}
+
+	it->second->readGridContents();
+
+	return it->second;
+}
+
+VDBObject::FieldPtr VDBObject::writableField( const std::string &fieldName )
+{
+	auto it = m_fields.find( fieldName );
+	if ( it == m_fields.end() )
+	{
+		return nullptr;
+	}
+
+	it->second->readGridContents();
+
+	{
+		// Make sure we keep the field and its mutex alive until the lock is released.
+		FieldPtr field = it->second;
+		Field::GridMutex::scoped_lock lock( field->m_gridMutex, true );
+
+		if( field->refCount() > 2 )  // Using 2 accounts for `it->second` and `field`
+		{
+			it->second = new Field( field->m_grid->deepCopyGrid(), nullptr, field->index() );
+		}
+		else if( field->m_grid.use_count() > 1 )
+		{
+			it->second->m_grid = field->m_grid->deepCopyGrid();
+		}
+	}
+
+	it->second->m_lockedFile.reset();
+
+	std::unique_lock<Field::HashMutex> lock( it->second->m_hashMutex );
+	it->second->m_hashValid = false;
+
+	return it->second;
+}
+
+std::vector<std::string> VDBObject::fieldNames() const
+{
+	std::vector<std::string> outputFieldNames;
+	outputFieldNames.reserve( m_fields.size() );
+	for( const auto &it : m_fields )
+	{
+		outputFieldNames.push_back( it.first );
+	}
+	return outputFieldNames;
 }
 
 Imath::Box3f VDBObject::bound() const
 {
 	Imath::Box3f combinedBounds;
 
-	for( const auto &it : m_grids )
+	for( const auto &[name, field] : m_fields )
 	{
-		Imath::Box3f gridBounds = worldBound<float>( it.second.metadata().get() );
-
-		combinedBounds.extendBy( gridBounds );
+		combinedBounds.extendBy( field->bound() );
 	}
 
 	return combinedBounds;
 }
 
-IECore::CompoundObjectPtr VDBObject::metadata( const std::string &name )
+std::string VDBObject::fileName() const
 {
-	CompoundObjectPtr metadata = new CompoundObject();
-
-	openvdb::GridBase::ConstPtr grid;
-
-	if ( unmodifiedFromFile() )
+	std::string commonFileName;
+	for( const auto &[name, field] : m_fields )
 	{
-
-		auto it = m_grids.find( name );
-		if ( it != m_grids.end() )
+		if( field->fileName().empty() )
 		{
-			grid = it->second.metadata();
+			return std::string();
+		}
+
+		if( commonFileName.empty() )
+		{
+			commonFileName = field->fileName();
+			continue;
+		}
+
+		if( commonFileName != field->fileName() )
+		{
+			return std::string();
 		}
 	}
-	else
-	{
-		openvdb::GridBase::Ptr tmpGrid  = findGrid ( name );
-		if ( tmpGrid )
-		{
-			tmpGrid->addStatsMetadata();
-		}
-		grid = tmpGrid;
-	}
-
-	if( !grid )
-	{
-		return metadata;
-	}
-
-	for( auto metaIt = grid->beginMeta(); metaIt != grid->endMeta(); ++metaIt )
-	{
-		if( metaIt->second->typeName() == openvdb::StringMetadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new StringData(
-				static_cast<openvdb::StringMetadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::Int64Metadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new Int64Data(
-				static_cast<openvdb::Int64Metadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::Int32Metadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new IntData(
-				static_cast<openvdb::Int32Metadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::FloatMetadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new FloatData(
-				static_cast<openvdb::FloatMetadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::DoubleMetadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new DoubleData(
-				static_cast<openvdb::DoubleMetadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::BoolMetadata::staticTypeName() )
-		{
-			metadata->members()[metaIt->first] = new BoolData(
-				static_cast<openvdb::BoolMetadata *>( metaIt->second.get() )->value()
-			);
-		}
-		else if( metaIt->second->typeName() == openvdb::Vec3IMetadata::staticTypeName() )
-		{
-			const openvdb::Vec3i &v = static_cast<openvdb::Vec3IMetadata *>( metaIt->second.get() )->value();
-			metadata->members()[metaIt->first] = new V3iData( Imath::V3i( v.x(), v.y(), v.z() ) );
-		}
-		else
-		{
-			IECore::msg(
-				IECore::MessageHandler::Warning,
-				"VDBObject::metadata",
-				"'{}' has unsupported metadata type: '{}'", metaIt->first, metaIt->second->typeName()
-			);
-		}
-	}
-	return metadata;
+	return commonFileName;
 }
 
 bool VDBObject::isEqualTo( const IECore::Object *other ) const
@@ -320,20 +416,20 @@ bool VDBObject::isEqualTo( const IECore::Object *other ) const
 		return false;
 	}
 
-	if (m_grids.size() != vdbObject->m_grids.size())
+	if ( m_fields.size() != vdbObject->m_fields.size() )
 	{
 		return false;
 	}
 
-	for (const auto& it : m_grids)
+	for ( const auto &[name, field] : m_fields )
 	{
-		const auto itOther = vdbObject->m_grids.find( it.first );
-		if ( itOther == vdbObject->m_grids.end() )
+		const auto itOther = vdbObject->m_fields.find( name );
+		if ( itOther == vdbObject->m_fields.end() )
 		{
 			return false;
 		}
 
-		if (itOther->second.hash() != it.second.hash())
+		if (itOther->second->hash() != field->hash())
 		{
 			return false;
 		}
@@ -346,15 +442,10 @@ void VDBObject::hash( IECore::MurmurHash &h ) const
 {
 	IECoreScene::VisibleRenderable::hash( h );
 
-	if( unmodifiedFromFile() && m_lockedFile && m_lockedFile->file)
+	for( const auto &[name, field] : m_fields )
 	{
-		h.append( m_lockedFile->file->filename() );
-		return;
-	}
-
-	for( const auto& it : m_grids )
-	{
-		h.append( it.second.hash() );
+		h.append( name );
+		h.append( field->hash() );
 	}
 }
 
@@ -369,9 +460,7 @@ void VDBObject::copyFrom( const IECore::Object *other, IECore::Object::CopyConte
 		return;
 	}
 
-	m_grids = vdbObject->m_grids;
-	m_lockedFile = vdbObject->m_lockedFile;
-	m_unmodifiedFromFile = vdbObject->m_unmodifiedFromFile;
+	m_fields = vdbObject->m_fields;
 }
 
 void VDBObject::save( IECore::Object::SaveContext *context ) const
@@ -390,79 +479,156 @@ void VDBObject::memoryUsage( IECore::Object::MemoryAccumulator &acc ) const
 {
 	IECoreScene::VisibleRenderable::memoryUsage( acc );
 
-	for( const auto &it : m_grids )
+	for( const auto &[fieldName, field] : m_fields )
 	{
-		acc.accumulate( it.second.metadata().get(), it.second.metadata()->memUsage() );
+		openvdb::GridBase::Ptr grid;
+		{
+			Field::GridMutex::scoped_lock lock( field->m_gridMutex, false );
+			grid = field->m_grid;
+		}
+		acc.accumulate( grid.get(), grid->memUsage() );
 	}
 }
 
-bool VDBObject::unmodifiedFromFile() const
+///////////////////////////////////////////////////////////////////////////////
+// VDBObject::Field
+///////////////////////////////////////////////////////////////////////////////
+
+VDBObject::Field::Field( openvdb::GridBase::Ptr grid, std::shared_ptr<LockedFile> file, const VDBObject::Index index ) :
+	m_grid( grid ), m_lockedFile( file ), m_index( index ), m_hash(), m_hashValid( false )
 {
-	return m_unmodifiedFromFile;
 }
 
-std::string VDBObject::fileName() const
+VDBObject::Field::Field( openvdb::GridBase::Ptr grid ) :
+	m_grid( grid ), m_lockedFile(), m_index(), m_hash(), m_hashValid( false )
 {
-	if ( m_lockedFile && m_lockedFile->file)
-	{
-		return m_lockedFile->file->filename();
-	}
-	else
-	{
-		return std::string();
-	}
 }
 
-
-openvdb::GridBase::Ptr VDBObject::HashedGrid::metadata() const
+VDBObject::Field::~Field()
 {
+
+}
+
+openvdb::GridBase::ConstPtr VDBObject::Field::grid() const
+{
+	GridMutex::scoped_lock lock( m_gridMutex, false );
 	return m_grid;
 }
 
-openvdb::GridBase::Ptr VDBObject::HashedGrid::grid() const
+openvdb::GridBase::Ptr VDBObject::Field::grid()
 {
-	auto tmp = m_lockedFile;
-	if ( tmp && tmp->file )
-	{
-		std::lock_guard<std::recursive_mutex> l( tmp->mutex );
-
-		m_grid = tmp->file->readGrid( m_grid->getName() );
-		m_lockedFile.reset();
-	}
+	GridMutex::scoped_lock lock( m_gridMutex, false );
 	return m_grid;
 }
 
-IECore::MurmurHash VDBObject::HashedGrid::hash() const
+std::string VDBObject::Field::fileName() const
 {
-	/// \todo This is not threadsafe. Fix it.
-	if( !m_hashValid )
+	if( m_lockedFile )
 	{
-		IECore::MurmurHash h;
-
-		MurmurHashSink sink( h );
-		boost::iostreams::stream<MurmurHashSink> hashStream( sink );
-
-		openvdb::io::StreamMetadata::Ptr streamMetadata ( new openvdb::io::StreamMetadata() );
-		openvdb::io::setStreamMetadataPtr( hashStream, streamMetadata );
-
-		m_grid->writeMeta( hashStream );
-		m_grid->writeTopology( hashStream );
-		m_grid->writeBuffers( hashStream );
-		m_grid->writeTransform( hashStream );
-
-		m_hash = h;
-		m_hashValid = true;
+		return std::filesystem::path( m_lockedFile->file->filename() ).generic_string();
 	}
-
-	return m_hash;
+	return std::string();
 }
 
-void VDBObject::HashedGrid::markedAsEdited()
+MurmurHash VDBObject::Field::hash() const
 {
-	if( m_grid.use_count() > 1 )
 	{
-		m_grid = m_grid->deepCopyGrid();
-		m_hash = IECore::MurmurHash();
-		m_hashValid = false;
+		std::shared_lock<HashMutex> hashLock( m_hashMutex );
+		if( m_hashValid )
+		{
+			return m_hash;
+		}
 	}
+
+	std::unique_lock<HashMutex> hashLock( m_hashMutex );
+	if( m_hashValid )
+	{
+		// Another thread has done the work.
+		return m_hash;
+	}
+
+	openvdb::GridBase::Ptr grid;
+	{
+		GridMutex::scoped_lock gridMutex( m_gridMutex, false );
+		grid = m_grid;
+	}
+
+	IECore::MurmurHash h;
+
+	MurmurHashSink sink( h );
+	boost::iostreams::stream<MurmurHashSink> hashStream( sink );
+
+	openvdb::io::StreamMetadata::Ptr streamMetadata ( new openvdb::io::StreamMetadata() );
+	openvdb::io::setStreamMetadataPtr( hashStream, streamMetadata );
+
+	grid->writeMeta( hashStream );
+	grid->writeTopology( hashStream );
+	grid->writeBuffers( hashStream );
+	grid->writeTransform( hashStream );
+	hashStream.flush();
+
+	if( m_index )
+	{
+		h.append( m_index.value() );
+	}
+	if( m_lockedFile )
+	{
+		h.append( m_lockedFile->file->filename() );
+	}
+
+	{
+		GridMutex::scoped_lock gridLock( m_gridMutex, false );
+		if( grid == m_grid )
+		{
+			// We have in fact hashed the current grid, store the result.
+			m_hash = h;
+			m_hashValid = true;
+		}
+	}
+
+	// Return the result of hash computation for the grid we started with, which
+	// may or may not be the current grid.
+	return h;
+}
+
+std::string VDBObject::Field::uniqueGridName() const
+{
+	GridMutex::scoped_lock lock( m_gridMutex, false );
+	return m_grid->getName() + ( m_index ? ( "[" + std::to_string( m_index.value() ) + "]" ) : "" );
+}
+
+Imath::Box3f VDBObject::Field::bound() const
+{
+	GridMutex::scoped_lock lock( m_gridMutex, false );
+	return worldBound<float>( m_grid.get() );
+}
+
+VDBObject::Index VDBObject::Field::index() const
+{
+	return m_index;
+}
+
+void VDBObject::Field::readGridContents() const
+{
+	std::call_once(
+		m_readGridFlag,
+		[this]()
+		{
+			if( m_lockedFile && m_lockedFile->file )
+			{
+				const std::string gridName = uniqueGridName();
+				{
+					openvdb::GridBase::Ptr resultGrid;
+					{
+						std::scoped_lock<std::recursive_mutex> lock( m_lockedFile->mutex );
+						resultGrid = m_lockedFile->file->readGrid( gridName );
+					}
+					std::unique_lock<HashMutex> hashLock( m_hashMutex );
+					GridMutex::scoped_lock gridLock( m_gridMutex, true );
+					m_grid = resultGrid;
+					m_hashValid = false;
+				}
+			}
+		}
+	);
 }

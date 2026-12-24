@@ -35,6 +35,7 @@
 ##########################################################################
 
 import os
+import pathlib
 import unittest
 import imath
 
@@ -47,93 +48,102 @@ class VDBObjectTest( VDBTestCase ) :
 	def setUp( self ) :
 		VDBTestCase.setUp( self )
 
-	def testCanLoadVDBFromFile( self ) :
-		sourcePath = os.path.join( self.dataDir, "sphere.vdb" )
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
+	def testField( self ) :
 
-		gridNames = vdbObject.gridNames()
-		self.assertEqual(gridNames, ['ls_sphere'])
+		sourcePath = self.dataDir / "multiGrid.vdb"
+		vdbObjects = IECoreVDB.VDBObject.loadAll( str( sourcePath ) )
 
-		metadata = vdbObject.metadata('ls_sphere')
+		for i, vdbObject in enumerate( vdbObjects ) :
+			fieldNames = vdbObject.fieldNames()
+			for f in fieldNames :
+				field = vdbObject.writableField( f )
+				# We can only get writable fields in Python, so file name has been cleared.
+				self.assertEqual( field.fileName(), "" )
+				self.assertEqual( field.uniqueGridName(), f"{f}[{i}]" )
+				self.assertEqual( field.index(), i )
 
-		# skip the file size
-		del metadata['file_mem_bytes']
+		missingField = vdbObject.writableField( "emptyField" )
+		self.assertIsNone( missingField )
 
-		expected = IECore.CompoundObject(
-			{
-				'name': IECore.StringData( 'ls_sphere' ),
-				'file_voxel_count': IECore.Int64Data( 270638 ),
-				'file_bbox_min': IECore.V3iData( imath.V3i( -62, -62, -62 ) ),
-				'file_bbox_max': IECore.V3iData( imath.V3i( 62, 62, 62 ) ),
-				'is_local_space': IECore.BoolData( 0 ),
-				'is_saved_as_half_float': IECore.BoolData( 1 ),
-				'value_type': IECore.StringData( 'float' ),
-				'class': IECore.StringData( 'level set' ),
-				#'file_mem_bytes': IECore.Int64Data( 2643448 ),
-				'vector_type': IECore.StringData( 'invariant' )
-			}
-		)
+	def testNoIndex( self ) :
 
-		self.assertEqual( metadata, expected )
+		sourcePath = self.dataDir / "smoke.vdb"
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
 
-	def testCanReadDoubleMetadata( self ) :
-		sourcePath = os.path.join( self.dataDir, "sphere.vdb" )
-		vdb = IECoreVDB.VDBObject( sourcePath )
+		for f in vdbObject.fieldNames() :
+			field = vdbObject.writableField( f )
+			self.assertIsNone( field.index() )
 
-		grid = vdb.findGrid( "ls_sphere" )
-		grid.updateMetadata( { "test" : 0.0 } )
-		vdb.insertGrid( grid )
+	def testLoadSingleLocationFromFile( self ) :
+		singlePath = self.dataDir / "sphere.vdb"
+		with IECore.CapturingMessageHandler() as mh :
+			vdbObject = IECoreVDB.VDBObject.load( str( singlePath ) )
 
-		metadata = vdb.metadata( "ls_sphere" )
+		self.assertEqual( len( mh.messages ), 0 )
+		self.assertEqual( vdbObject.fileName(), singlePath.as_posix() )
 
-		# skip the file size
-		del metadata['file_mem_bytes']
+		with IECore.CapturingMessageHandler() as mh :
+			vdbObjects = IECoreVDB.VDBObject.loadAll( str( singlePath ) )
+		self.assertEqual( len( mh.messages ), 0 )
+		self.assertEqual( len( vdbObjects ), 1 )
+		self.assertEqual( vdbObjects[0].fileName(), singlePath.as_posix() )
 
-		expected = IECore.CompoundObject(
-			{
-				'name' : IECore.StringData( 'ls_sphere' ),
-				'file_voxel_count' : IECore.Int64Data( 270638 ),
-				'file_bbox_min' : IECore.V3iData( imath.V3i( -62, -62, -62 ) ),
-				'file_bbox_max' : IECore.V3iData( imath.V3i( 62, 62, 62 ) ),
-				'is_local_space' : IECore.BoolData( 0 ),
-				'is_saved_as_half_float' : IECore.BoolData( 1 ),
-				'value_type' : IECore.StringData( 'float' ),
-				'class' : IECore.StringData( 'level set' ),
-				#'file_mem_bytes': IECore.Int64Data( 2643448 ),
-				'vector_type' : IECore.StringData( 'invariant' ),
-				'test' : IECore.DoubleData( 0.0 )
-			}
-		)
+	def testLoadMultipleLocationsFromFile( self ) :
 
-		self.assertEqual( metadata, expected )
+		multiPath = self.dataDir / "multiGrid.vdb"
 
+		with IECore.CapturingMessageHandler() as mh :
+			vdbObject = IECoreVDB.VDBObject.load( str( multiPath ) )
+
+		self.assertEqual( len( mh.messages ), 4 )  # One warning per grid
+		self.assertRegex( mh.messages[0].message, ".*contains multiple grids.*")
+
+		# with IECore.CapturingMessageHandler() as mh :
+		# 	vdbObjects = IECoreVDB.VDBObject.loadAll( str( multiPath ) )
+		# self.assertEqual( len( mh.messages ), 0 )
+		# self.assertEqual( len( vdbObjects ), 2 )
+		# for i in range( 0, len( vdbObjects ) ) :
+		# 	self.assertEqual( vdbObjects[i].fileName(), multiPath.as_posix() )
+
+	def testEmptyVDBObject( self ) :
+		emptyVDB = IECoreVDB.VDBObject()
+		self.assertEqual( emptyVDB.fileName(), "" )
+		self.assertEqual( emptyVDB.bound(), imath.Box3f() )
+		self.assertEqual( emptyVDB.fieldNames(), [] )
 
 	def testCanEstimateMemoryUsage( self ):
 
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
+		sourcePath = self.dataDir / "smoke.vdb"
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
 
+		# Metadata and transform only
 		self.assertTrue( 1000 <= vdbObject.memoryUsage() <= 1500, "actual memory usage: {0}".format( vdbObject.memoryUsage() ) )
 
-		d = vdbObject.findGrid("density")
+		densityField = vdbObject.writableField( "density" )
+		self.assertIsNotNone( densityField )
+		# We've loaded the voxel tree, but not the leaf data (because we use delayed load).
+		self.assertTrue( 787750 <= vdbObject.memoryUsage() <= 788250, "actual memory usage: {0}".format( vdbObject.memoryUsage() ) )
 
 		def incValue( value ):
 			return value + 1
 
-		d.mapAll( incValue )
+		grid = densityField.grid()
+		grid.mapAll( incValue )
 
-		self.assertTrue(7022000 <= vdbObject.memoryUsage() <= 7022300, "actual memory usage: {0}".format( vdbObject.memoryUsage() ))
+		# Visiting all of the leaf nodes loads their data.
+		self.assertTrue( 7022000 <= vdbObject.memoryUsage() <= 7022300, "actual memory usage: {0}".format( vdbObject.memoryUsage() ) )
 
-	def testCanRemoveGrid( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
+	def testCanRemoveField( self ) :
+		sourcePath = self.dataDir / "smoke.vdb"
 
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
-		self.assertEqual(vdbObject.gridNames(), ['density'])
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
+		self.assertEqual(vdbObject.fieldNames(), ['density'])
 		h1 = vdbObject.hash()
-		vdbObject.removeGrid('density')
-		self.assertEqual(vdbObject.gridNames(), [])
 
+		vdbObject.removeField('density')
+		self.assertEqual(vdbObject.fieldNames(), [])
 		h2 = vdbObject.hash()
+
 		self.assertNotEqual(h1, h2)
 
 		emptyVDBObject = IECoreVDB.VDBObject()
@@ -141,63 +151,64 @@ class VDBObjectTest( VDBTestCase ) :
 		self.assertEqual(h3, h2)
 
 	def testHashIdenticalForFileLoadedTwice( self ):
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
+		sourcePath = self.dataDir / "smoke.vdb"
 
-		vdbObject1 = IECoreVDB.VDBObject( sourcePath )
-		vdbObject2 = IECoreVDB.VDBObject( sourcePath )
+		vdbObject1 = IECoreVDB.VDBObject.load( str( sourcePath ) )
+		vdbObject2 = IECoreVDB.VDBObject.load( str( sourcePath ) )
 
 		self.assertEqual( vdbObject1.hash(), vdbObject2.hash() )
 
 	def testCopiedVDBObjectHasIdenticalHash( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
+		sourcePath = self.dataDir / "smoke.vdb"
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
 		vdbObjectCopy = vdbObject.copy()
 
 		self.assertEqual( vdbObject.hash(), vdbObjectCopy.hash() )
 
 	def testCanGetGridFromObject( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
+		sourcePath = self.dataDir /"smoke.vdb"
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
 
-		grid = vdbObject.findGrid( "density" )
-		self.assertEqual(grid.leafCount(), 3117)
+		field = vdbObject.writableField( "density" )
+		self.assertIsNotNone( field )
+		self.assertEqual( field.grid().leafCount(), 3117)
 
 	def testIfDifferentFromFile( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		vdbObject = IECoreVDB.VDBObject( sourcePath )
+		sourcePath = self.dataDir / "smoke.vdb"
+		vdbObject = IECoreVDB.VDBObject.load( str( sourcePath ) )
 
 		vdbObjectCopy = vdbObject.copy()
 
-
-		self.assertEqual( vdbObject.unmodifiedFromFile(), True )
+		self.assertEqual( vdbObject.fileName(), sourcePath.as_posix() )
 
 		# getting a non const grid means the object could have changed from the file.
-		densityGrid = vdbObject.findGrid( "density" )
-		self.assertFalse( vdbObject.unmodifiedFromFile() )
+		densityField = vdbObject.writableField( "density" )
+		self.assertEqual( vdbObject.fileName(), "" )
 
-		self.assertEqual( vdbObjectCopy.unmodifiedFromFile(), True )
+		self.assertEqual( vdbObjectCopy.fileName(), sourcePath.as_posix() )
 
 		# remove the density grid and ensure we track the VDB object has changed from the file
 		vdbObject2 = vdbObjectCopy.copy()
-		self.assertTrue( vdbObject2.unmodifiedFromFile() )
-		vdbObject2.removeGrid( "density" )
-		self.assertFalse( vdbObject2.unmodifiedFromFile() )
+		self.assertEqual( vdbObject2.fileName(), sourcePath.as_posix() )
+		vdbObject2.removeField( "density" )
+		self.assertEqual( vdbObject2.fileName(), "" )
 
 	def testCanAddGridFromOneObjectToAnother( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		smoke = IECoreVDB.VDBObject( sourcePath )
+		smokeSourcePath = self.dataDir / "smoke.vdb"
+		smoke = IECoreVDB.VDBObject.load( str( smokeSourcePath ) )
 		h = smoke.hash()
-		self.assertTrue( smoke.unmodifiedFromFile() )
+		self.assertEqual( smoke.fileName(), smokeSourcePath.as_posix() )
 
-		sourcePath = os.path.join( self.dataDir, "sphere.vdb" )
-		sphere = IECoreVDB.VDBObject( sourcePath )
-		self.assertTrue( sphere.unmodifiedFromFile() )
+		sphereSourcePath = self.dataDir / "sphere.vdb"
+		sphere = IECoreVDB.VDBObject.load( str( sphereSourcePath ) )
+		self.assertEqual( sphere.fileName(), sphereSourcePath.as_posix() )
 
-		sphereLevelSet = sphere.findGrid( "ls_sphere" )
-		smoke.insertGrid( sphereLevelSet )
-		self.assertFalse( smoke.unmodifiedFromFile() )  # in practice this comes from the ls_sphere grid having the modified from file flag set.
+		sphereField = sphere.writableField( "ls_sphere" )
+		self.assertIsNotNone( sphereField )
+		smoke.insertField( "ls_sphere", sphereField.grid() )
+		self.assertEqual( smoke.fileName(), "" )
 
-		self.assertEqual( set( smoke.gridNames() ), set( ['ls_sphere', 'density'] ) )
+		self.assertEqual( set( smoke.fieldNames() ), set( ['ls_sphere', 'density'] ) )
 		h1 = smoke.hash()
 
 		self.assertNotEqual( h, h1 )
@@ -206,72 +217,131 @@ class VDBObjectTest( VDBTestCase ) :
 	# and the hash on the VDBObject isn't updated correctly unless we
 	# insert again into the VDBObject
 	def testModifyingGridModifiesHash( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		smoke = IECoreVDB.VDBObject( sourcePath )
-
-		d = smoke.findGrid( "density" )
+		sourcePath = self.dataDir / "smoke.vdb"
+		smoke = IECoreVDB.VDBObject.load( str( sourcePath ) )
 		h = smoke.hash()
 
-		def incValue( value ) :
-			return value + 1
-
-		d.mapAll( incValue )
-
-		h1 = smoke.hash()
-		self.assertEqual( h, h1 )
-
-		smoke.insertGrid ( d )
-
-		d2 = smoke.findGrid( "density" )
+		densityField = smoke.writableField( "density" )
+		self.assertIsNotNone( densityField )
 
 		h2 = smoke.hash()
-		self.assertNotEqual(h2, h)
+		self.assertNotEqual( h2, h )  # Getting the `writableField` makes the hashes different
+		densityGrid = densityField.grid()
 
-	def testFindGridMakesACopy( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		smoke = IECoreVDB.VDBObject( sourcePath )
-
-		smoke2 = smoke.copy()
-		d2 = smoke2.findGrid( "density" )
+		h3 = smoke.hash()
+		self.assertEqual( h3, h2 )  # Just getting the grid does not change the hash
 
 		def incValue( value ) :
 			return value + 1
 
-		d2.mapAll( incValue )
+		densityGrid.mapAll( incValue )
 
-		d = smoke.findGrid( "density" )
+		h4 = smoke.hash()
+		self.assertEqual( h4, h3 )  # Still not changed, VDBObject doesn't know about the change to the grid
 
-		d2Value = next( d2.citerAllValues() )
-		dValue = next( d.citerAllValues() )
+		smoke.insertField( "density", densityGrid )
+		h5 = smoke.hash()
+		self.assertNotEqual( h5, h4 )  # Now that it knows about the grid change, the hash is different
+
+		densityField2 = smoke.writableField( "density" )
+		self.assertFalse( densityField2 is densityField )
+		h6 = smoke.hash()
+		self.assertEqual( h6, h5 )  # The field was already writable, so nothing has changed
+
+	def testWritableFieldMakesACopy( self ) :
+		sourcePath = self.dataDir / "smoke.vdb"
+		smoke = IECoreVDB.VDBObject.load( str( sourcePath ) )
+		smoke2 = smoke.copy()
+
+		self.assertEqual( smoke, smoke2 )
+		self.assertFalse( smoke is smoke2 )
+
+		densityField = smoke.writableField( "density" )
+		densityField2 = smoke2.writableField( "density" )
+
+		self.assertEqual( densityField.hash(), densityField2.hash() )
+		self.assertFalse( densityField is densityField2 )
+
+		densityGrid = densityField.grid()
+		densityGrid2 = densityField2.grid()
+		self.assertFalse( densityGrid is densityGrid2 )
+
+		def incValue( value ) :
+			return value + 1
+
+		densityGrid2.mapAll( incValue )
+
+		d2Value = next( densityGrid2.citerAllValues() )
+		dValue = next( densityGrid.citerAllValues() )
 
 		self.assertEqual( d2Value.value, dValue.value + 1 )
 
 		# we've requested mutable grids from both vdb objects so they could have been edited.
-		self.assertFalse( smoke.unmodifiedFromFile() )
-		self.assertFalse( smoke2.unmodifiedFromFile() )
-
-	def testFilename( self ) :
-		sourcePath = os.path.join( self.dataDir, "smoke.vdb" )
-		smoke = IECoreVDB.VDBObject( sourcePath )
-
-		# store the path to the file used to initialise the VDBObject (can be used when sending this VDB to the renderer)
-		self.assertEqual( smoke.fileName(), sourcePath )
-
-		# make sure an empty VDBObject returns a empty filename
-		emptyVDB = IECoreVDB.VDBObject()
-		self.assertEqual( emptyVDB.fileName(), "" )
+		self.assertEqual( smoke.fileName(), "" )
+		self.assertEqual( smoke2.fileName(), "" )
 
 	def testEquality( self ) :
 
-		o = IECoreVDB.VDBObject( os.path.join( self.dataDir, "smoke.vdb" ) )
-		self.assertEqual( o, o )
+		vdbObject = IECoreVDB.VDBObject.load( str( self.dataDir / "smoke.vdb" ) )
+		self.assertEqual( vdbObject, vdbObject )
 
-		o2 = o.copy()
-		o2.findGrid( "density" ).mapAll( lambda value : value + 1 )
+		vdbObject2 = vdbObject.copy()
+		field2 = vdbObject2.writableField( "density" )
+		self.assertNotEqual( vdbObject, vdbObject2 )
 
-		self.assertNotEqual( o2, o )
-		self.assertEqual( o2, o2 )
+		vdbObject3 = vdbObject2.copy()
+		self.assertEqual( vdbObject2, vdbObject3 )
+
+		field2.grid().mapAll( lambda value : value + 1 )
+
+		self.assertEqual( vdbObject3, vdbObject3 )
+		self.assertEqual( vdbObject2, vdbObject3 )  # Haven't inserted grid yet, VDBObject thinks they're still equal
+
+		vdbObject2.insertField( "density", field2.grid() )
+		self.assertNotEqual( vdbObject2, vdbObject3 )  # Inserting the field makes them different
+
+		self.assertNotEqual( vdbObject, vdbObject2 )
+		self.assertNotEqual( vdbObject, vdbObject3 )
+
+	def testFieldOrder( self ) :
+
+		vdbObjects = IECoreVDB.VDBObject.loadAll( str( self.dataDir / "multiGrid.vdb" ) )
+		self.assertEqual( len( vdbObjects ), 2 )
+
+		desiredFields = { "density" : 0, "temperature" : 0, "flame" : 0, "vel" : 0 }
+		fields = { f : vdbObjects[0].writableField( f ).index() for f in vdbObjects[0].fieldNames() }
+		self.assertEqual( fields, desiredFields )
+
+		desiredFields = { "density" : 1, "temperature" : 1, "flame" : 1, "vel" : 1 }
+		fields = { f : vdbObjects[1].writableField( f ).index() for f in vdbObjects[1].fieldNames() }
+		self.assertEqual( fields, desiredFields )
+
+		# This VDB is the same as `multiGrid.vdb` but with one of the `flame` grids removed.
+		vdbObjects = IECoreVDB.VDBObject.loadAll( str( self.dataDir / "multiGridSingleFlameGrid.vdb" ) )
+		self.assertEqual( len( vdbObjects ), 2 )
+
+		desiredFields = { "density" : 0, "temperature" : 0, "flame" : None, "vel" : 0 }
+		fields = { f : vdbObjects[0].writableField( f ).index() for f in vdbObjects[0].fieldNames() }
+		self.assertEqual( fields, desiredFields )
+
+		desiredFields = { "density" : 1, "temperature" : 1, "vel" : 1 }
+		fields = { f : vdbObjects[1].writableField( f ).index() for f in vdbObjects[1].fieldNames() }
+		self.assertEqual( fields, desiredFields )
+
+	def testInsertIndividualFields( self ) :
+
+		vdbObjects = IECoreVDB.VDBObject.loadAll( str( self.dataDir / "multiGrid.vdb" ) )
+		fields = vdbObjects[0].fieldNames()
+
+		self.assertGreater( len( vdbObjects ), 0 )
+		self.assertGreater( len( fields ), 0 )
+
+		for i in range( 0, len( vdbObjects ) ) :
+			newObject = IECoreVDB.VDBObject()
+			for f in fields :
+				newObject.insertField( str( self.dataDir / "multiGrid.vdb" ), f, f, i )
+
+			self.assertEqual( newObject, vdbObjects[i] )
 
 if __name__ == "__main__":
 	unittest.main()
-

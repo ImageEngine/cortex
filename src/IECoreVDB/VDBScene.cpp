@@ -38,9 +38,15 @@
 
 #include "IECoreScene/SceneInterface.h"
 
+#include "IECore/MessageHandler.h"
 #include "IECore/SimpleTypedData.h"
 
 #include "openvdb/openvdb.h"
+
+#include "boost/algorithm/string/predicate.hpp"
+
+#include <filesystem>
+#include <optional>
 
 using namespace Imath;
 using namespace IECore;
@@ -53,6 +59,52 @@ namespace
 
 const SceneInterface::Name g_objectName("vdb");
 
+SceneInterface::Name nameFromIndex( const VDBObject::Index index )
+{
+	return InternedString( g_objectName.string() + ( index ? ( index.value() > 0 ? std::to_string( index.value() ) : "" ) : "" ) );
+}
+
+std::vector<VDBObjectPtr> loadAllWithDefaultObject( const std::string &fileName )
+{
+	std::vector<VDBObjectPtr> objects = VDBObject::loadAll( fileName );
+	if( !objects.empty() )
+	{
+		return objects;
+	}
+
+	return { new VDBObject() };
+}
+
+// Returns `true` and stores the index in `index` if a valid index is found. Otherwise returns `false`.
+bool indexFromName( const SceneInterface::Name &name, const int numChildNames, VDBObject::Index &index )
+{
+	if( name == g_objectName )
+	{
+		index = numChildNames > 1 ? 0 : VDBObject::Index();
+		return true;
+	}
+
+	if( !boost::algorithm::starts_with( name.string(), g_objectName.string() ) )
+	{
+		return false;
+	}
+
+	try
+	{
+		const int i = std::stoi( name.c_str() + 3 );
+		if( i >= 0 && i < numChildNames )
+		{
+			index = i;
+			return true;
+		}
+		return false;
+	}
+	catch(const std::exception & )
+	{
+		return false;
+	}
+}
+
 class VDBScene : public SceneInterface
 {
 
@@ -62,8 +114,8 @@ class VDBScene : public SceneInterface
 
 		VDBScene( const std::string &fileName, IndexedIO::OpenMode openMode )
 		: SceneInterface(),
-			m_rootData( new RootData(fileName) )
-
+			m_rootData( new RootData(fileName) ),
+			m_index( std::nullopt )
 		{
 		}
 
@@ -80,7 +132,7 @@ class VDBScene : public SceneInterface
 		{
 			if ( m_parent )
 			{
-				return g_objectName;
+				return nameFromIndex( m_index );
 			}
 			else
 			{
@@ -94,7 +146,7 @@ class VDBScene : public SceneInterface
 
 			if ( m_parent )
 			{
-				p = { g_objectName };
+				p = { nameFromIndex( m_index ) };
 			}
 			else
 			{
@@ -108,8 +160,22 @@ class VDBScene : public SceneInterface
 
 		Imath::Box3d readBound( double time ) const override
 		{
-			const Imath::Box3f bound = rootData().m_vdbObject->bound();
-			return Imath::Box3d(bound.min, bound.max);
+			Imath::Box3d result;
+			if( m_parent )
+			{
+				const Imath::Box3f bound = m_parent->m_rootData->m_vdbObjects[m_index.value_or( 0 )]->bound();
+				result = Imath::Box3d(bound.min, bound.max);
+			}
+			else
+			{
+				for( const auto &v : m_rootData->m_vdbObjects )
+				{
+					Imath::Box3f vBound = v->bound();
+					result.extendBy( Imath::Box3d( vBound.min, vBound.max ) );
+				}
+			}
+
+			return result;
 		}
 
 		 void writeBound( const Imath::Box3d &bound, double time ) override
@@ -218,7 +284,7 @@ class VDBScene : public SceneInterface
 		{
 			if ( m_parent )
 			{
-				return rootData().m_vdbObject;
+				return m_parent->m_rootData->m_vdbObjects[m_index.value_or( 0 )];
 			}
 			else
 			{
@@ -244,9 +310,10 @@ class VDBScene : public SceneInterface
 		/// Convenience method to determine if a child exists
 		bool hasChild( const Name &name ) const override
 		{
-			if ( !m_parent && name == g_objectName)
+			if ( !m_parent )
 			{
-				return true;
+				VDBObject::Index index;
+				return indexFromName( name, m_rootData->m_vdbObjects.size(), index );
 			}
 
 			return false;
@@ -262,6 +329,10 @@ class VDBScene : public SceneInterface
 			else
 			{
 				childNames = { g_objectName };
+				for( size_t i = 1; i < rootData().m_vdbObjects.size(); ++i )
+				{
+					childNames.push_back( nameFromIndex( i ) );
+				}
 			}
 
 		}
@@ -273,20 +344,26 @@ class VDBScene : public SceneInterface
 		/// to the parent as it is written.
 		SceneInterfacePtr child( const Name &name, MissingBehaviour missingBehaviour = ThrowIfMissing ) override
 		{
-			if ( !m_parent && name == g_objectName)
+			VDBScene::Ptr result;
+			if ( !m_parent )
 			{
-				return new VDBScene( this );
+				VDBObject::Index index;
+				if( indexFromName( name, m_rootData->m_vdbObjects.size(), index ) )
+				{
+					result = new VDBScene( this, index );
+				}
 			}
-			else if (missingBehaviour == ThrowIfMissing)
+
+			if ( !result && missingBehaviour == ThrowIfMissing )
 			{
 				throw IECore::InvalidArgumentException("VDBSCene::child(): no child called " + name.string());
 			}
-			else if (missingBehaviour == CreateIfMissing)
+			if ( !result && missingBehaviour == CreateIfMissing )
 			{
 				throw IECore::InvalidArgumentException("VDBScene::child(): CreateIfMissing not supported");
 			}
 
-			return nullptr;
+			return result;
 		}
 
 		/// Returns a read-only interface for a child location in the scene.
@@ -308,49 +385,40 @@ class VDBScene : public SceneInterface
 		{
 			if ( path.empty() )
 			{
-				if ( m_parent )
-				{
-					return m_parent;
-				}
-				else
-				{
-					return this;
-				}
+				return m_parent ? m_parent : this;
 			}
-			else if ( path.size() == 1 && path[0] == g_objectName )
-			{
-				if ( m_parent )
-				{
-					return this;
-				}
-				else
-				{
-					return new VDBScene( this );
-				}
-			}
-			else
-			{
-				if (missingBehaviour == ThrowIfMissing)
-				{
-					std::string pathStr;
-					IECoreScene::SceneInterface::pathToString(path, pathStr);
-					bool isRoot = (m_parent != nullptr);
-					if ( isRoot )
-					{
-						throw IECore::InvalidArgumentException("VDBSCene::scene(): no path called '" + pathStr + "' is root!" );
-					}
-					else
-					{
-						throw IECore::InvalidArgumentException("VDBSCene::scene(): no path called '" + pathStr + "'");
-					}
 
-				}
-				else if (missingBehaviour == CreateIfMissing)
+			VDBScene::Ptr result;
+			if ( path.size() == 1 )
+			{
+				VDBObject::Index index;
+				VDBScene::Ptr root = m_parent ? m_parent : this;
+				if( indexFromName( path[0], root->m_rootData->m_vdbObjects.size(), index ) )
 				{
-					throw IECore::NotImplementedException("VDBScene::scene(): CreateIfMissing not supported");
+					result = new VDBScene( root, index );
 				}
-				return nullptr;
 			}
+
+			if ( !result && missingBehaviour == ThrowIfMissing)
+			{
+				std::string pathStr;
+				IECoreScene::SceneInterface::pathToString(path, pathStr);
+				bool isRoot = (m_parent != nullptr);
+				if ( isRoot )
+				{
+					throw IECore::InvalidArgumentException("VDBSCene::scene(): no path called '" + pathStr + "' is root!" );
+				}
+				else
+				{
+					throw IECore::InvalidArgumentException("VDBSCene::scene(): no path called '" + pathStr + "'");
+				}
+
+			}
+			else if ( !result && missingBehaviour == CreateIfMissing )
+			{
+				throw IECore::NotImplementedException("VDBScene::scene(): CreateIfMissing not supported");
+			}
+			return result;
 		}
 
 		/// Returns a const interface for querying the scene at the given path (full path).
@@ -381,16 +449,28 @@ class VDBScene : public SceneInterface
 				if ( m_parent )
 				{
 					h.append( rootData().m_fileName );
+					if( m_index )
+					{
+						h.append( m_index.value() );
+					}
 				}
 			}
 			else if ( hashType == BoundHash )
 			{
 				h.append( rootData().m_fileName );
+				if( m_index )
+				{
+					h.append( m_index.value() );
+				}
 			}
 			else if ( hashType == HierarchyHash )
 			{
 				h.append( rootData().m_fileName );
 				h.append( m_parent == nullptr );
+				if( m_index )
+				{
+					h.append( m_index.value() );
+				}
 			}
 			else if ( hashType == AttributesHash )
 			{
@@ -401,8 +481,8 @@ class VDBScene : public SceneInterface
 
 	private :
 
-		VDBScene( VDBScene::Ptr parent )
-		: m_parent( parent )
+		VDBScene( VDBScene::Ptr parent, const VDBObject::Index index )
+		: m_parent( parent ), m_index( index )
 		{
 		}
 
@@ -410,27 +490,30 @@ class VDBScene : public SceneInterface
 
 		struct RootData
 		{
-			RootData(const std::string& filename)
-			: m_fileName(filename),
-			  m_vdbObject(new VDBObject(m_fileName) )
+			RootData(const std::string& fileName)
+			: m_fileName( std::filesystem::path( fileName ).generic_string() ), m_vdbObjects( loadAllWithDefaultObject( fileName ) )
 			{
 			}
 
-
-			std::string m_fileName;
-			VDBObject::Ptr m_vdbObject;
+			const std::string m_fileName;
+			const std::vector<VDBObjectPtr> m_vdbObjects;
 		};
 
 		RootData &rootData() const
 		{
 			if ( m_parent )
+			{
 				return m_parent->rootData();
+			}
 			else
+			{
 				return *m_rootData;
+			}
 		}
 
-		std::shared_ptr<RootData> m_rootData;
-		Ptr m_parent;
+		const std::shared_ptr<RootData> m_rootData;
+		const Ptr m_parent;
+		const VDBObject::Index m_index;
 
 };
 
