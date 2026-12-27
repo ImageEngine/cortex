@@ -96,6 +96,13 @@ class Shader::Implementation : public IECore::RefCounted
 			}
 			glAttachShader( m_program, m_fragmentShader );
 
+			// Pin `vertexP` to attribute location 0. In a compatibility profile
+			// context a draw call only generates vertices if the array for attribute
+			// 0 is enabled. Without this, the driver is free to give location 0 to
+			// some other attribute (such as `vertexCs`) which a primitive may not
+			// provide, in which case nothing is drawn at all (Fix AMD GPU empty viewport). 
+			glBindAttribLocation( m_program, 0, "vertexP" );
+
 			glLinkProgram( m_program );
 			GLint linkStatus = 0;
 			glGetProgramiv( m_program, GL_LINK_STATUS, &linkStatus );
